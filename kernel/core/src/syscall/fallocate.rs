@@ -45,9 +45,9 @@ fn check_offset_and_len(offset: i64, len: i64, ctx: &Context) -> Result<()> {
             "offset is less than 0, or len is less than or equal to 0"
         ));
     }
-    if offset.checked_add(len).is_none() {
-        return Err(errno!(EINVAL, "offset+len has overflowed"));
-    }
+    let end = offset
+        .checked_add(len)
+        .ok_or_else(|| errno!(EFBIG, "offset+len has overflowed"))?;
 
     let max_file_size = {
         let resource_limits = ctx.process.resource_limits();
@@ -55,7 +55,7 @@ fn check_offset_and_len(offset: i64, len: i64, ctx: &Context) -> Result<()> {
             .get_rlimit(ResourceType::RLIMIT_FSIZE)
             .get_cur() as usize
     };
-    if (offset + len) as usize > max_file_size {
+    if end as usize > max_file_size {
         return Err(errno!(EFBIG, "offset+len exceeds the maximum file size"));
     }
     Ok(())

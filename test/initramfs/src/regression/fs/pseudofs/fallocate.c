@@ -2,6 +2,8 @@
 
 #include "pseudo_file_create.h"
 
+#include <stdint.h>
+
 FN_TEST(special_fds)
 {
 	int udp_socket = TEST_SUCC(socket(AF_INET, SOCK_DGRAM, 0));
@@ -32,6 +34,12 @@ FN_TEST(special_fds)
 	}
 
 	TEST_SUCC(close(udp_socket));
+}
+END_TEST()
+
+FN_TEST(range_overflow)
+{
+	TEST_ERRNO(fallocate(mem_fd, 0, INT64_MAX, 1), EFBIG);
 }
 END_TEST()
 
