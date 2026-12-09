@@ -52,6 +52,14 @@ impl FileCommon {
         self.status_flags.load(Ordering::Relaxed)
     }
 
+    /// Rejects a path-only file description with `EBADF`.
+    pub(crate) fn check_not_path(&self) -> Result<()> {
+        if self.status_flags().contains(StatusFlags::O_PATH) {
+            return Err(errno!(EBADF, "the file is opened as a path"));
+        }
+        Ok(())
+    }
+
     /// Returns whether the file description is in non-blocking mode.
     pub(crate) fn is_nonblocking(&self) -> bool {
         self.status_flags().contains(StatusFlags::O_NONBLOCK)

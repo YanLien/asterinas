@@ -20,14 +20,17 @@ pub(super) fn sys_lseek(
         raw_fd, offset, whence
     );
 
+    // Linux rejects invalid and O_PATH descriptors before validating whence.
+    // Reference: <https://linux.googlesource.com/linux/kernel/git/torvalds/linux.git/+/d14d00a5fea1ee2540be6a2238314b7ba1e41f86/fs/read_write.c#378>.
+    let mut file_table = ctx.thread_local.borrow_file_table_mut();
+    let file = get_file_fast!(&mut file_table, raw_fd.try_into()?);
+    file.common().check_not_path()?;
+
     let seek_from = match SeekType::try_from(whence)? {
         SeekType::SEEK_SET => SeekFrom::Start(offset.cast_unsigned()),
         SeekType::SEEK_CUR => SeekFrom::Current(offset),
         SeekType::SEEK_END => SeekFrom::End(offset),
     };
-
-    let mut file_table = ctx.thread_local.borrow_file_table_mut();
-    let file = get_file_fast!(&mut file_table, raw_fd.try_into()?);
 
     let offset = file.seek(seek_from)?;
     Ok(SyscallReturn::Return(offset as _))

@@ -121,6 +121,22 @@ FN_TEST(dup_zero_rlimit)
 }
 END_TEST()
 
+FN_TEST(lseek_validates_fd_before_whence)
+{
+	const int invalid_whence = INT_MAX;
+	int closed_fd = CHECK(dup(fd));
+	CHECK(close(closed_fd));
+
+	TEST_ERRNO(lseek(closed_fd, 0, invalid_whence), EBADF);
+	TEST_ERRNO(lseek(fd, 0, invalid_whence), EINVAL);
+
+	int path_fd = CHECK(open("/etc/passwd", O_PATH));
+	TEST_ERRNO(lseek(path_fd, 0, invalid_whence), EBADF);
+	TEST_ERRNO(lseek(path_fd, 0, SEEK_SET), EBADF);
+	CHECK(close(path_fd));
+}
+END_TEST()
+
 FN_TEST(flock_overflow)
 {
 	struct flock fl;

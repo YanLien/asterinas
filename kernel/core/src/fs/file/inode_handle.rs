@@ -434,9 +434,7 @@ impl FileLike for InodeHandle {
     }
 
     fn seek(&self, pos: SeekFrom) -> Result<usize> {
-        if self.status_flags().contains(StatusFlags::O_PATH) {
-            return Err(errno!(EBADF, "the file is opened as a path"));
-        }
+        self.common.check_not_path()?;
 
         if let Some(ref open_file) = self.open_file {
             open_file.check_seekable()?;
