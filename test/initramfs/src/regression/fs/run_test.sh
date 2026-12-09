@@ -191,4 +191,6 @@ fi
 
 ./tmpfile/tmpfile
 
+./umask/umask
+
 ./utimensat/utimensat

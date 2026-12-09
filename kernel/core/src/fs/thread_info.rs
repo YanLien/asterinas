@@ -56,6 +56,11 @@ impl FileCreationMask {
     /// The valid bits of a `FileCreationMask`.
     const MASK: u16 = 0o777;
 
+    /// Creates a mask from the permission bits of `value`.
+    pub(crate) fn from_bits_truncate(value: u16) -> Self {
+        Self(value & Self::MASK)
+    }
+
     /// Get a new value.
     pub(crate) fn get(&self) -> u16 {
         self.0

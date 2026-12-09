@@ -20,6 +20,7 @@ SUBDIRS := \
 	sync \
 	sysfs \
 	tmpfile \
+	umask \
 	utimensat \
 
 include ../common/Makefile
