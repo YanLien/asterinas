@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <sys/epoll.h>
+#include <sys/syscall.h>
 #include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
@@ -26,6 +27,23 @@ FN_SETUP(create)
 	CHECK(epoll_ctl(epfd, EPOLL_CTL_ADD, tfd, &add));
 }
 END_SETUP()
+
+FN_TEST(settime_validates_input_before_fd)
+{
+	const struct itimerspec negative_expiration = {
+		.it_value = { .tv_sec = -1 },
+	};
+	const int invalid_flags = ~0;
+
+	TEST_ERRNO(syscall(SYS_timerfd_settime, -1, 0, NULL, NULL), EFAULT);
+	TEST_ERRNO(syscall(SYS_timerfd_settime, tfd, invalid_flags, NULL, NULL),
+		   EFAULT);
+	TEST_ERRNO(timerfd_settime(-1, 0, &negative_expiration, NULL), EINVAL);
+	TEST_ERRNO(timerfd_settime(-1, 0, &disarmed, NULL), EBADF);
+	TEST_ERRNO(timerfd_settime(tfd, invalid_flags, &disarmed, NULL),
+		   EINVAL);
+}
+END_TEST()
 
 FN_TEST(disarm_clears_readiness)
 {
