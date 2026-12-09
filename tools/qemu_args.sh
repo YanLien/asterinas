@@ -79,6 +79,12 @@ fi
 
 VIRTIO_NET_FEATURES=",csum=off,ctrl_guest_offloads=off,ctrl_mac_addr=off,ctrl_rx_extra=off,ctrl_rx=off,ctrl_vlan=off,ctrl_vq=off,event_idx=off,guest_announce=off,guest_csum=off,guest_ecn=off,guest_tso4=off,guest_tso6=off,guest_ufo=off,guest_uso4=off,guest_uso6=off,host_ecn=off,host_tso4=off,host_tso6=off,host_ufo=off,host_uso=off,indirect_desc=off,mrg_rxbuf=off,queue_reset=off"
 
+# The virtio-net device needs the net01 backend, which NETDEV=none does not create.
+Q35_NETWORK_DEVICE_ARGS=""
+if [ "$NETDEV" = "user" ] || [ "$NETDEV" = "tap" ]; then
+    Q35_NETWORK_DEVICE_ARGS="-device virtio-net-pci,netdev=net01,disable-legacy=on,disable-modern=off$VIRTIO_NET_FEATURES"
+fi
+
 if [ "$CONSOLE" = "hvc0" ]; then
     # Kernel logs are printed to all consoles. Redirect serial output to a file to avoid duplicate logs.
     CONSOLE_ARGS="-device virtconsole,chardev=mux -serial file:qemu-serial.log"
@@ -207,7 +213,7 @@ if [ "$1" = "tdx" ]; then
         -device virtio-blk-pci,bus=pcie.0,addr=0x7,drive=x1,serial=vexfat,disable-legacy=on,disable-modern=off,queue-size=64,num-queues=1,request-merging=off,backend_defaults=off,discard=off,write-zeroes=off,event_idx=off,indirect_desc=off,queue_reset=off \
         -device virtio-blk-pci,bus=pcie.0,addr=0x8,drive=x2,serial=vltpdev,disable-legacy=on,disable-modern=off,queue-size=64,num-queues=1,request-merging=off,backend_defaults=off,discard=off,write-zeroes=off,event_idx=off,indirect_desc=off,queue_reset=off \
         $ROOTFS_TDX_DEVICE_ARGS \
-        -device virtio-net-pci,netdev=net01,disable-legacy=on,disable-modern=off$VIRTIO_NET_FEATURES \
+        $Q35_NETWORK_DEVICE_ARGS \
         -device virtio-keyboard-pci,disable-legacy=on,disable-modern=off \
         $NETDEV_ARGS \
         $QEMU_OPT_ARG_DUMP_PACKETS \
@@ -254,6 +260,9 @@ if [ "$1" = "iommu" ]; then
         OVMF="on"
     fi
     IOMMU_DEV_EXTRA=",iommu_platform=on,ats=on"
+    if [ -n "$Q35_NETWORK_DEVICE_ARGS" ]; then
+        Q35_NETWORK_DEVICE_ARGS+="$IOMMU_DEV_EXTRA"
+    fi
     IOMMU_EXTRA_ARGS="\
         -device intel-iommu,intremap=on,device-iotlb=on \
         -device ioh3420,id=pcie.0,chassis=1 \
@@ -264,12 +273,6 @@ fi
 if [ "$INITRAMFS" = "off" ]; then
     ROOTFS_MICROVM_DEVICE_ARGS="-device virtio-blk-device,drive=rootfs,serial=vrootfs"
     ROOTFS_Q35_DEVICE_ARGS="-device virtio-blk-pci,bus=pcie.0,addr=0xc,drive=rootfs,serial=vrootfs,disable-legacy=on,disable-modern=off,queue-size=64,num-queues=1,request-merging=off,backend_defaults=off,discard=off,write-zeroes=off,event_idx=off,indirect_desc=off,queue_reset=off$IOMMU_DEV_EXTRA"
-fi
-
-# The virtio-net device needs the net01 backend, which NETDEV=none does not create.
-Q35_NETWORK_DEVICE_ARGS=""
-if [ "$NETDEV" = "user" ] || [ "$NETDEV" = "tap" ]; then
-    Q35_NETWORK_DEVICE_ARGS="-device virtio-net-pci,netdev=net01,disable-legacy=on,disable-modern=off$VIRTIO_NET_FEATURES$IOMMU_DEV_EXTRA"
 fi
 
 if [ "$1" = "microvm" ]; then

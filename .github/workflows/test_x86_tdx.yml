@@ -35,6 +35,7 @@ jobs:
         include:
           - { variant: 'handover64' }
           - { variant: 'handover64-tap-smp4', netdev: 'tap', smp: 4 }
+          - { variant: 'handover64-no-network', netdev: 'none' }
     steps:
       - uses: actions/checkout@v4
       - name: Run TDX boot test (${{ matrix.variant }})
