@@ -8,6 +8,7 @@ SUBDIRS := \
 	fork_c \
 	getcpu \
 	getpid \
+	getrusage \
 	personality \
 	prctl \
 	pthread \

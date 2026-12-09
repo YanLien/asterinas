@@ -35,6 +35,7 @@ fi
 ./getcpu/getcpu
 
 ./getpid/getpid
+./getrusage/getrusage
 
 ./personality/personality
 

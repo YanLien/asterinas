@@ -26,36 +26,34 @@ pub(super) fn sys_getrusage(
         rusage_target, rusage_addr,
     );
 
-    if rusage_addr != 0 {
-        let rusage = match rusage_target {
-            RusageTarget::ForSelf => {
-                let process = ctx.process.as_ref();
-                rusage_t {
-                    ru_utime: process.prof_clock().user_clock().read_time().into(),
-                    ru_stime: process.prof_clock().kernel_clock().read_time().into(),
-                    ..Default::default()
-                }
+    let rusage = match rusage_target {
+        RusageTarget::ForSelf => {
+            let process = ctx.process.as_ref();
+            rusage_t {
+                ru_utime: process.prof_clock().user_clock().read_time().into(),
+                ru_stime: process.prof_clock().kernel_clock().read_time().into(),
+                ..Default::default()
             }
-            RusageTarget::Thread => {
-                let posix_thread = ctx.posix_thread;
-                rusage_t {
-                    ru_utime: posix_thread.prof_clock().user_clock().read_time().into(),
-                    ru_stime: posix_thread.prof_clock().kernel_clock().read_time().into(),
-                    ..Default::default()
-                }
+        }
+        RusageTarget::Thread => {
+            let posix_thread = ctx.posix_thread;
+            rusage_t {
+                ru_utime: posix_thread.prof_clock().user_clock().read_time().into(),
+                ru_stime: posix_thread.prof_clock().kernel_clock().read_time().into(),
+                ..Default::default()
             }
-            RusageTarget::Children => {
-                let (user_time, kernel_time) = ctx.process.reaped_children_stats().lock().get();
-                rusage_t {
-                    ru_utime: user_time.into(),
-                    ru_stime: kernel_time.into(),
-                    ..Default::default()
-                }
+        }
+        RusageTarget::Children => {
+            let (user_time, kernel_time) = ctx.process.reaped_children_stats().lock().get();
+            rusage_t {
+                ru_utime: user_time.into(),
+                ru_stime: kernel_time.into(),
+                ..Default::default()
             }
-        };
+        }
+    };
 
-        ctx.user_space().write_val(rusage_addr, &rusage)?;
-    }
+    ctx.user_space().write_val(rusage_addr, &rusage)?;
 
     Ok(SyscallReturn::Return(0))
 }
