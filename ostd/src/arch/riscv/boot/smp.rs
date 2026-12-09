@@ -4,6 +4,8 @@
 
 use core::arch::global_asm;
 
+use fdt::node::NodeProperty;
+
 use crate::{
     boot::smp::{PerApRawInfo, ap_early_entry},
     cpu_local_cell,
@@ -14,15 +16,10 @@ use crate::{
 global_asm!(include_str!("ap_boot.S"));
 
 pub(crate) fn count_processors() -> Option<u32> {
-    let mut hart_count = 0;
-
-    for_each_hart_id(|_| hart_count += 1);
-
-    if hart_count == 0 {
-        None
-    } else {
-        Some(hart_count)
-    }
+    // The firmware has already started the BSP.
+    let mut hart_count = 1;
+    for_each_secondary_hart_id(|_| hart_count += 1);
+    Some(hart_count)
 }
 
 /// Brings up all application processors.
@@ -48,39 +45,51 @@ pub(crate) unsafe fn bringup_all_aps(info_ptr: *const PerApRawInfo, pt_ptr: Padd
         fill_boot_page_table_ptr(pt_ptr);
     }
 
-    let bsp_id = get_bootstrap_hart_id();
+    crate::info!(
+        "Bootstrapping hart is {}, booting all other available harts",
+        get_bootstrap_hart_id()
+    );
 
-    crate::info!("Bootstrapping hart is {}, booting all other harts", bsp_id);
-
-    for_each_hart_id(|hart_id| {
-        if hart_id != bsp_id {
-            // SAFETY: Each hart ID is iterated over exactly once here so we
-            // won't boot up one hart twice. Other safety constraints are
-            // upheld by the caller.
-            unsafe { bringup_ap(hart_id) };
-        }
+    for_each_secondary_hart_id(|hart_id| {
+        // SAFETY: Each hart ID is iterated over exactly once here so we
+        // won't boot up one hart twice. Other safety constraints are
+        // upheld by the caller.
+        unsafe { bringup_ap(hart_id) };
     });
 }
 
-fn for_each_hart_id(mut f: impl FnMut(u32)) {
+fn for_each_secondary_hart_id(mut f: impl FnMut(u32)) {
     let Some(device_tree) = super::DEVICE_TREE.get() else {
-        f(get_bootstrap_hart_id());
         return;
     };
+    let bsp_hart_id = get_bootstrap_hart_id();
 
     device_tree.cpus().for_each(|cpu_node| {
-        if let Some(device_type) = cpu_node.property("device_type") {
-            // FIXME: We should find a robust method to identify the management
-            // harts. Here we simply skip those harts without MMU, which is
-            // supposed to work in most cases.
-            if device_type.as_str() == Some("cpu")
-                && cpu_node.property("mmu-type").is_some()
-                && let Some(reg) = cpu_node.property("reg")
-            {
-                f(reg.as_usize().unwrap() as u32);
+        // Firmware may leave unavailable harts in the device tree.
+        if !is_hart_available(cpu_node.property("status")) {
+            return;
+        }
+
+        // FIXME: We should find a robust method to identify the management
+        // harts. Here we simply skip those harts without MMU, which is
+        // supposed to work in most cases.
+        if let Some(device_type) = cpu_node.property("device_type")
+            && device_type.as_str() == Some("cpu")
+            && cpu_node.property("mmu-type").is_some()
+            && let Some(reg) = cpu_node.property("reg")
+        {
+            let hart_id = reg.as_usize().unwrap() as u32;
+            if hart_id != bsp_hart_id {
+                f(hart_id);
             }
         }
     })
+}
+
+fn is_hart_available(status: Option<NodeProperty<'_>>) -> bool {
+    // Linux also accepts "ok" and treats a missing status as available.
+    // See <https://docs.kernel.org/devicetree/kernel-api.html#c.of_device_is_available>.
+    status.is_none_or(|status| matches!(status.as_str(), Some("okay" | "ok")))
 }
 
 /// # Safety
@@ -199,4 +208,28 @@ unsafe extern "C" fn riscv_ap_early_entry(cpu_id: u32, hart_id: u32) -> ! {
     // - The compiler guarantees the C calling conventions for this call, and the caller guarantees
     //   the correctness of the arguments.
     unsafe { ap_early_entry(cpu_id) }
+}
+
+#[cfg(ktest)]
+mod tests {
+    use super::*;
+    use crate::prelude::*;
+
+    #[ktest]
+    fn interprets_hart_status() {
+        let status_fn = |value: &'static [u8]| {
+            Some(NodeProperty {
+                name: "status",
+                value,
+            })
+        };
+
+        assert!(is_hart_available(None));
+        assert!(is_hart_available(status_fn(b"okay\0")));
+        assert!(is_hart_available(status_fn(b"ok\0")));
+
+        // Firmware can keep these CPU nodes even when SBI cannot start them.
+        assert!(!is_hart_available(status_fn(b"disabled\0")));
+        assert!(!is_hart_available(status_fn(b"fail\0")));
+    }
 }
