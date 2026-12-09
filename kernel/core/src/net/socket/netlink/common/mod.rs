@@ -5,7 +5,7 @@ use ostd::sync::{PreemptDisabled, RwLockWriteGuard};
 use unbound::UnboundNetlink;
 
 use super::{
-    GroupIdSet, NetlinkSocketAddr,
+    GroupIdSet, NETLINK_DEFAULT_BUF_SIZE, NetlinkSocketAddr,
     options::{NetlinkOptionSet, StrictCheck},
 };
 use crate::{
@@ -16,7 +16,7 @@ use crate::{
         netlink::{AddMembership, DropMembership, table::SupportedNetlinkProtocol},
         new_socket_common,
         options::{
-            Error as SocketError, SocketOption,
+            Error as SocketError, RecvBuf, RecvBufForce, SocketOption,
             macros::{sock_option_mut, sock_option_ref},
         },
         private::SocketPrivate,
@@ -24,7 +24,8 @@ use crate::{
             MessageHeader, RecvFlags, RecvOutput, SendFlags, SocketAddr,
             datagram_common::{Bound, Inner, select_remote_and_bind},
             options::{
-                GetSocketLevelOption, SetSocketLevelOption, SocketOptionSet, SocketTimeouts,
+                GetSocketLevelOption, MIN_RECVBUF, SetSocketLevelOption, SocketOptionSet,
+                SocketTimeouts,
             },
         },
     },
@@ -68,10 +69,11 @@ where
     pub(crate) fn new(is_nonblocking: bool, socket_type: SockType) -> Arc<Self> {
         debug_assert!(socket_type == SockType::SOCK_RAW || socket_type == SockType::SOCK_DGRAM);
 
-        let unbound = UnboundNetlink::new();
+        let options = OptionSet::new();
+        let unbound = UnboundNetlink::new(options.socket.recv_buf() as usize);
         Arc::new(Self {
             inner: RwMutex::new(Inner::Unbound(unbound)),
-            options: RwLock::new(OptionSet::new()),
+            options: RwLock::new(options),
             socket_type,
             timeouts: SocketTimeouts::new(),
             pollee: Pollee::new(),
@@ -231,12 +233,34 @@ where
 
         // Deal with socket-level options
         let mut options = self.options.write();
+        let old_recv_buf = options.socket.recv_buf();
         match options
             .socket
             .set_option(option, &(&*inner, &self.timeouts))
         {
             Err(err) if err.error() == Errno::ENOPROTOOPT => (),
-            res => return res.map(|_need_iface_poll| ()),
+            Err(err) => return Err(err),
+            Ok(_) => {
+                let mut recv_buf = options.socket.recv_buf();
+                if option.as_any().is::<RecvBuf>() {
+                    // Keep the existing unprivileged limit until rmem_max is supported.
+                    recv_buf = recv_buf.min(NETLINK_DEFAULT_BUF_SIZE as u32);
+                } else if option.as_any().is::<RecvBufForce>() && (recv_buf as i32) < 0 {
+                    recv_buf = MIN_RECVBUF;
+                }
+                options.socket.set_recv_buf(recv_buf);
+                // The inner write lock serializes binding and resize. Release the spin
+                // lock before taking the receive queue's sleeping lock.
+                drop(options);
+                if old_recv_buf != recv_buf {
+                    let capacity = recv_buf as usize;
+                    match &mut *inner {
+                        Inner::Unbound(unbound) => unbound.set_receive_capacity(capacity),
+                        Inner::Bound(bound) => bound.receive_queue.lock().set_capacity(capacity),
+                    }
+                }
+                return Ok(());
+            }
         }
 
         // Deal with netlink-level options

@@ -17,19 +17,26 @@ use crate::{
 
 pub(super) struct UnboundNetlink<P: SupportedNetlinkProtocol> {
     groups: GroupIdSet,
+    // Receive queue capacity in bytes, applied when the socket binds.
+    receive_capacity: usize,
     phantom: PhantomData<BoundNetlink<P::Message>>,
 }
 
 impl<P: SupportedNetlinkProtocol> UnboundNetlink<P> {
-    pub(super) const fn new() -> Self {
+    pub(super) const fn new(receive_capacity: usize) -> Self {
         Self {
             groups: GroupIdSet::new_empty(),
+            receive_capacity,
             phantom: PhantomData,
         }
     }
 
     pub(super) fn addr(&self) -> NetlinkSocketAddr {
         NetlinkSocketAddr::new(0, self.groups)
+    }
+
+    pub(super) fn set_receive_capacity(&mut self, capacity: usize) {
+        self.receive_capacity = capacity;
     }
 
     pub(super) fn add_groups(&mut self, groups: GroupIdSet) {
@@ -54,7 +61,7 @@ impl<P: SupportedNetlinkProtocol> datagram_common::Unbound for UnboundNetlink<P>
         _options: Self::BindOptions,
     ) -> Result<Self::Bound> {
         let (message_queue, message_receiver) =
-            MessageQueue::<P::Message>::new_pair(pollee.clone());
+            MessageQueue::<P::Message>::new_pair(pollee.clone(), self.receive_capacity);
 
         let bound_handle = {
             let endpoint = {
@@ -73,19 +80,7 @@ impl<P: SupportedNetlinkProtocol> datagram_common::Unbound for UnboundNetlink<P>
         _remote_endpoint: &Self::Endpoint,
         pollee: &Pollee,
     ) -> Result<Self::Bound> {
-        let (message_queue, message_receiver) =
-            MessageQueue::<P::Message>::new_pair(pollee.clone());
-
-        let bound_handle = {
-            let endpoint = {
-                let mut endpoint = NetlinkSocketAddr::new_unspecified();
-                endpoint.add_groups(self.groups);
-                endpoint
-            };
-            <P as SupportedNetlinkProtocol>::bind(&endpoint, message_receiver)?
-        };
-
-        Ok(BoundNetlink::new(bound_handle, message_queue))
+        self.bind(&NetlinkSocketAddr::new_unspecified(), pollee, ())
     }
 
     fn check_io_events(&self) -> IoEvents {

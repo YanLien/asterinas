@@ -932,6 +932,7 @@ FN_TEST(bufsize_msgsize)
 }
 END_TEST()
 
+// Return the number of sends through the first overflow, or -1 on error.
 int fill_receive_buffer(int sock_fd, const struct nl_req *req)
 {
 	struct pollfd pfd = { .fd = sock_fd, .events = POLLIN | POLLOUT };
@@ -946,7 +947,7 @@ int fill_receive_buffer(int sock_fd, const struct nl_req *req)
 		case POLLIN | POLLOUT:
 			continue;
 		case POLLIN | POLLOUT | POLLERR:
-			return 0;
+			return i + 1;
 		default:
 			return -1;
 		}
@@ -973,5 +974,54 @@ FN_TEST(enobufs)
 	TEST_SUCC(recv(sock_fd, buffer, 1, 0));
 
 	TEST_SUCC(close(sock_fd));
+}
+END_TEST()
+
+FN_TEST(receive_buffer_limit)
+{
+	struct nl_req req;
+	INIT_REQ(req);
+
+	int small_buf = 4096;
+	int small_fd = TEST_SUCC(
+		socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK, NETLINK_ROUTE));
+	// Sending the first request binds this socket automatically.
+	TEST_SUCC(setsockopt(small_fd, SOL_SOCKET, SO_RCVBUF, &small_buf,
+			     sizeof(small_buf)));
+	int small_count =
+		TEST_RES(fill_receive_buffer(small_fd, &req), _ret > 0);
+	TEST_SUCC(close(small_fd));
+
+	int large_buf = 16384;
+	int large_fd = TEST_SUCC(
+		socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK, NETLINK_ROUTE));
+	struct sockaddr_nl addr = { .nl_family = AF_NETLINK };
+	TEST_SUCC(bind(large_fd, (struct sockaddr *)&addr, sizeof(addr)));
+	int default_count =
+		TEST_RES(fill_receive_buffer(large_fd, &req), _ret > 0);
+	TEST_SUCC(close(large_fd));
+
+	large_fd = TEST_SUCC(
+		socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK, NETLINK_ROUTE));
+	TEST_SUCC(bind(large_fd, (struct sockaddr *)&addr, sizeof(addr)));
+	TEST_SUCC(setsockopt(large_fd, SOL_SOCKET, SO_RCVBUF, &large_buf,
+			     sizeof(large_buf)));
+	TEST_RES(fill_receive_buffer(large_fd, &req),
+		 _ret > small_count && _ret < default_count);
+	TEST_SUCC(close(large_fd));
+
+	large_fd = TEST_SUCC(
+		socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK, NETLINK_ROUTE));
+	TEST_SUCC(bind(large_fd, (struct sockaddr *)&addr, sizeof(addr)));
+	for (int i = 0; i < small_count; ++i)
+		CHECK(send(large_fd, &req, sizeof(req), 0));
+
+	// Shrinking below occupancy leaves queued messages readable and prevents new ones.
+	TEST_SUCC(setsockopt(large_fd, SOL_SOCKET, SO_RCVBUF, &small_buf,
+			     sizeof(small_buf)));
+	TEST_RES(send(large_fd, &req, sizeof(req), 0), _ret == sizeof(req));
+	TEST_ERRNO(recv(large_fd, buffer, 1, 0), ENOBUFS);
+	TEST_SUCC(recv(large_fd, buffer, 1, 0));
+	TEST_SUCC(close(large_fd));
 }
 END_TEST()
