@@ -82,10 +82,6 @@ pub(super) fn sys_getitimer(
         itimer_type, itimerval_addr
     );
 
-    if itimerval_addr == 0 {
-        return Err(errno!(EINVAL, "invalid pointer to itimerval"));
-    }
-
     let process_timer_manager = ctx.process.timer_manager();
     let timer = match ItimerType::try_from(itimer_type)? {
         ItimerType::ITIMER_REAL => process_timer_manager.alarm_timer(),

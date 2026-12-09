@@ -4,8 +4,10 @@
 
 #include <signal.h>
 #include <stdint.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 
 #define NS_PER_SEC INT64_C(1000000000)
 /* A latency regression envelope for a lightly loaded test VM. */
@@ -28,6 +30,17 @@ static int64_t elapsed_ns(const struct timespec *start,
 	return (end->tv_sec - start->tv_sec) * NS_PER_SEC + end->tv_nsec -
 	       start->tv_nsec;
 }
+
+FN_TEST(getitimer_requires_output)
+{
+	const int invalid_timer = -1;
+
+	TEST_ERRNO(syscall(SYS_getitimer, ITIMER_REAL, NULL), EFAULT);
+	TEST_ERRNO(syscall(SYS_getitimer, ITIMER_VIRTUAL, NULL), EFAULT);
+	TEST_ERRNO(syscall(SYS_getitimer, ITIMER_PROF, NULL), EFAULT);
+	TEST_ERRNO(syscall(SYS_getitimer, invalid_timer, NULL), EINVAL);
+}
+END_TEST()
 
 FN_TEST(periodic_timer_delivery)
 {
