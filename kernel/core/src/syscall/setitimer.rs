@@ -31,11 +31,13 @@ pub(super) fn sys_setitimer(
         itimer_type, new_itimerval_addr, old_itimerval_addr
     );
 
-    if new_itimerval_addr == 0 {
-        return Err(errno!(EINVAL, "invalid pointer to new value"));
-    }
     let user_space = ctx.user_space();
-    let new_itimerval = user_space.read_val::<itimerval_t>(new_itimerval_addr)?;
+    let new_itimerval = if new_itimerval_addr == 0 {
+        // Linux treats a null new value as a request to disarm the timer.
+        itimerval_t::default()
+    } else {
+        user_space.read_val::<itimerval_t>(new_itimerval_addr)?
+    };
     let interval = Duration::try_from(new_itimerval.it_interval)?;
     let expire_time = Duration::try_from(new_itimerval.it_value)?;
 

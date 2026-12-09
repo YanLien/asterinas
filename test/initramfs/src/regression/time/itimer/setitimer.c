@@ -4,8 +4,10 @@
 
 #include <signal.h>
 #include <stdint.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 
 #define NS_PER_SEC INT64_C(1000000000)
 /* A latency regression envelope for a lightly loaded test VM. */
@@ -62,6 +64,27 @@ FN_TEST(periodic_timer_delivery)
 
 	timer = (struct itimerval){ 0 };
 	TEST_SUCC(setitimer(ITIMER_REAL, &timer, NULL));
+	TEST_RES(getitimer(ITIMER_REAL, &timer),
+		 _ret == 0 && timer.it_value.tv_sec == 0 &&
+			 timer.it_value.tv_usec == 0 &&
+			 timer.it_interval.tv_sec == 0 &&
+			 timer.it_interval.tv_usec == 0);
+}
+END_TEST()
+
+FN_TEST(null_new_value_disarms_timer)
+{
+	struct itimerval timer = { .it_value = { .tv_sec = 60 },
+				   .it_interval = { .tv_sec = 1 } };
+	struct itimerval old_timer = { 0 };
+
+	TEST_SUCC(setitimer(ITIMER_REAL, &timer, NULL));
+	TEST_RES(syscall(SYS_setitimer, ITIMER_REAL, NULL, &old_timer),
+		 _ret == 0 && old_timer.it_value.tv_sec > 0 &&
+			 old_timer.it_interval.tv_sec ==
+				 timer.it_interval.tv_sec &&
+			 old_timer.it_interval.tv_usec ==
+				 timer.it_interval.tv_usec);
 	TEST_RES(getitimer(ITIMER_REAL, &timer),
 		 _ret == 0 && timer.it_value.tv_sec == 0 &&
 			 timer.it_value.tv_usec == 0 &&
