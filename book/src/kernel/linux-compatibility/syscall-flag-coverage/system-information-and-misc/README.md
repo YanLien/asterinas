@@ -50,6 +50,21 @@ Silently-ignored flags:
 For more information,
 see [the man page](https://man7.org/linux/man-pages/man2/getrandom.2.html).
 
+### `personality`
+
+Supported functionality in SCML:
+
+```c
+{{#include personality.scml}}
+```
+
+Pass `0xffffffff` to query the thread's current personality.
+The `STICKY_TIMEOUTS` flag keeps the timeout buffer unchanged
+when using the raw `ppoll()` system call.
+
+For more information,
+see [the man page](https://man7.org/linux/man-pages/man2/personality.2.html).
+
 ### `reboot`
 
 Supported functionality in SCML:

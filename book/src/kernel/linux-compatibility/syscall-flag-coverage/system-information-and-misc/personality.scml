@@ -1,0 +1,2 @@
+// Preserve timeout buffers in the raw ppoll syscall.
+personality(persona = PER_LINUX | STICKY_TIMEOUTS);

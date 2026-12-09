@@ -8,6 +8,7 @@ set -e
 ./epoll/epoll_err
 ./epoll/poll_duplicate
 ./epoll/poll_err
+./epoll/ppoll_timeout
 ./epoll/test_epoll_pwait.sh
 
 ./eventfd2/eventfd2

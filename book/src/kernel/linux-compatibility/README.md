@@ -155,7 +155,7 @@ which are summarized in the table below.
 | 132     | utime                  | ✅             | 💯 |
 | 133     | mknod                  | ✅             | 💯 |
 | 134     | uselib                 | ❌             | N/A |
-| 135     | personality            | ❌             | N/A |
+| 135     | personality            | ✅             | [⚠️](syscall-flag-coverage/system-information-and-misc/#personality) |
 | 136     | ustat                  | ❌             | N/A |
 | 137     | statfs                 | ✅             | 💯 |
 | 138     | fstatfs                | ✅             | 💯 |

@@ -148,7 +148,7 @@ fn do_select(
     }
 
     // Do the `poll` syscall that is equivalent to the `select` syscall
-    let num_revents = do_poll(&poll_fds, timeout, ctx)?;
+    let num_revents = do_poll(&poll_fds, timeout.into(), ctx)?;
     if num_revents == 0 {
         return Ok(0);
     }

@@ -295,15 +295,18 @@ impl Poller {
     ///
     /// [`ETIME`]: crate::error::Errno::ETIME
     pub(crate) fn new(timeout: Option<&Duration>) -> Self {
-        let (waiter, waker) = Waiter::new_pair();
+        Self::with_timeout(timeout.into())
+    }
 
-        let mut timeout_ext = TimeoutExt::from(timeout);
-        timeout_ext.freeze();
+    /// Constructs a poller with an existing timeout or deadline.
+    pub(crate) fn with_timeout(mut timeout: TimeoutExt<'static>) -> Self {
+        let (waiter, waker) = Waiter::new_pair();
+        timeout.freeze();
 
         Self {
             poller: PollHandle::new(Arc::downgrade(&waker) as Weak<_>),
             waiter,
-            timeout: timeout_ext,
+            timeout,
         }
     }
 
