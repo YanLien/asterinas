@@ -168,8 +168,10 @@ impl TimerfdFile {
             };
 
             timer_guard.set_timeout(timeout);
-            self.settime_flags.store(flags, Ordering::Relaxed);
         }
+        // Linux records these flags even when disarming the timer.
+        // Reference: <https://codebrowser.dev/linux/linux/fs/timerfd.c.html#228>.
+        self.settime_flags.store(flags, Ordering::Relaxed);
 
         (old_interval, remain)
     }
@@ -281,7 +283,7 @@ impl FileLike for TimerfdFile {
             clockid: self.clockid,
             ticks: self.ticks.load(Ordering::Relaxed),
             settime_flags: self.settime_flags.load(Ordering::Relaxed).bits(),
-            it_value: timer_guard.expired_time(),
+            it_value: timer_guard.remain(),
             it_interval: timer_guard.interval(),
         })
     }
