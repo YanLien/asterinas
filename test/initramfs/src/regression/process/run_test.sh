@@ -46,6 +46,7 @@ fi
 
 ./pthread/pthread_signal_test
 ./pthread/pthread_test
+./pthread/sysinfo_threads
 
 ./ptrace/ptrace
 ./ptrace/set_options

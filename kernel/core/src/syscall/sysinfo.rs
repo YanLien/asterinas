@@ -21,7 +21,7 @@ struct SysInfo {
     bufferram: u64,  /* Memory used by buffers */
     totalswap: u64,  /* Total swap space size */
     freeswap: u64,   /* swap space still available */
-    procs: u16,      /* Number of current processes */
+    procs: u16,      /* Number of current threads */
     totalhigh: u64,  /* Total high memory size */
     freehigh: u64,   /* Available high memory size */
     mem_unit: u32,   /* Memory unit size in bytes */
@@ -40,7 +40,7 @@ pub(super) fn sys_sysinfo(sysinfo_addr: Vaddr, ctx: &Context) -> Result<SyscallR
         ],
         totalram: crate::vm::mem_total() as u64,
         freeram: osdk_frame_allocator::load_total_free_size() as u64,
-        procs: pid_table::pid_table_mut().process_count() as u16,
+        procs: pid_table::pid_table_mut().thread_count() as u16,
         // `mem_unit` will always be 1 byte since Asterinas only supports
         // 64-bit CPU architectures.
         mem_unit: 1,

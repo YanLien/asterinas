@@ -24,14 +24,14 @@ static PID_TABLE: Mutex<PidTable> = Mutex::new(PidTable::new());
 /// single structure.
 pub(crate) struct PidTable {
     entries: BTreeMap<u32, Arc<PidEntry>>,
-    process_count: usize,
+    thread_count: usize,
 }
 
 impl PidTable {
     const fn new() -> Self {
         Self {
             entries: BTreeMap::new(),
-            process_count: 0,
+            thread_count: 0,
         }
     }
 
@@ -51,10 +51,12 @@ impl PidTable {
     pub(super) fn insert_thread(&mut self, tid: Tid, thread: &Arc<Thread>) {
         debug_assert_eq!(tid, thread.as_posix_thread().unwrap().tid());
 
-        let mut entry = self.get_or_create_entry(tid).lock();
-        debug_assert!(!entry.has_live_process());
-
-        entry.set_thread(thread);
+        {
+            let mut entry = self.get_or_create_entry(tid).lock();
+            debug_assert!(!entry.has_live_process());
+            entry.set_thread(thread);
+        }
+        self.thread_count += 1;
     }
 
     /// Removes a non-main thread from the table.
@@ -71,6 +73,7 @@ impl PidTable {
             debug_assert!(!pid_entry.has_live_process());
 
             pid_entry.clear_thread();
+            self.thread_count -= 1;
             // Drop the locked PID entry before removing the B-tree entry.
             pid_entry.is_empty()
         };
@@ -94,6 +97,7 @@ impl PidTable {
 
             let thread = pid_entry.thread()?;
             pid_entry.clear_thread();
+            self.thread_count -= 1;
             // Drop the locked PID entry before removing the B-tree entry.
             (thread, pid_entry.is_empty())
         };
@@ -132,7 +136,7 @@ impl PidTable {
     /// Inserts a process and its main thread into the table.
     pub(super) fn insert_process(&mut self, pid: Pid, process: &Arc<Process>) {
         // `set_process` will assert the process slot is empty.
-        self.process_count += 1;
+        self.thread_count += 1;
 
         let entry = self.get_or_create_entry(pid);
         let mut entry = entry.lock();
@@ -154,7 +158,7 @@ impl PidTable {
             let mut pid_entry = map_entry.get().lock();
 
             // `clear_process` will assert the process slot is not empty.
-            self.process_count -= 1;
+            self.thread_count -= 1;
 
             pid_entry.clear_process();
             pid_entry.clear_thread();
@@ -181,9 +185,9 @@ impl PidTable {
             .filter_map(|entry| entry.lock().process())
     }
 
-    /// Returns the number of live processes.
-    pub(crate) fn process_count(&self) -> usize {
-        self.process_count
+    /// Returns the number of POSIX threads registered in the PID table.
+    pub(crate) fn thread_count(&self) -> usize {
+        self.thread_count
     }
 
     // ---- Process group operations ----
