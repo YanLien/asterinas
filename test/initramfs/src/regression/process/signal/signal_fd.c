@@ -139,6 +139,36 @@ FN_TEST(close_and_reopen_sfd)
 }
 END_TEST()
 
+FN_TEST(kill_sender_info)
+{
+	pid_t receiver = TEST_SUCC(getpid());
+	uid_t sender_uid = getuid();
+	if (sender_uid == 0)
+		sender_uid = 65534;
+
+	pid_t sender = TEST_SUCC(fork());
+	if (sender == 0) {
+		// Use a nonzero real UID even in the root-run initramfs suite.
+		if (getuid() != sender_uid)
+			CHECK(setresuid(sender_uid, -1, -1));
+		CHECK(kill(receiver, SIGUSR1));
+		_exit(0);
+	}
+
+	int status = 0;
+	TEST_RES(wait4(sender, &status, 0, NULL),
+		 _ret == sender && WIFEXITED(status) &&
+			 WEXITSTATUS(status) == 0);
+
+	struct signalfd_siginfo fdsi;
+	TEST_RES(read(sfd, &fdsi, sizeof(fdsi)),
+		 _ret == sizeof(fdsi) && fdsi.ssi_signo == SIGUSR1 &&
+			 fdsi.ssi_code == SI_USER &&
+			 fdsi.ssi_pid == (unsigned int)sender &&
+			 fdsi.ssi_uid == sender_uid);
+}
+END_TEST()
+
 FN_TEST(kill_thread)
 {
 	pid_t pid = TEST_SUCC(getpid());
@@ -146,7 +176,10 @@ FN_TEST(kill_thread)
 
 	struct signalfd_siginfo fdsi;
 	TEST_RES(read(sfd, &fdsi, sizeof(fdsi)),
-		 _ret == sizeof(fdsi) && fdsi.ssi_signo == SIGUSR1);
+		 _ret == sizeof(fdsi) && fdsi.ssi_signo == SIGUSR1 &&
+			 fdsi.ssi_code == SI_TKILL &&
+			 fdsi.ssi_pid == (unsigned int)pid &&
+			 fdsi.ssi_uid == getuid());
 }
 END_TEST()
 

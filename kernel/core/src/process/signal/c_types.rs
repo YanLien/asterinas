@@ -6,7 +6,10 @@
 use inherit_methods_macro::inherit_methods;
 use ostd::arch::cpu::context::UserContext;
 
-use super::sig_num::SigNum;
+use super::{
+    constants::{SI_TKILL, SI_USER},
+    sig_num::SigNum,
+};
 use crate::{
     arch::cpu::SigContext,
     prelude::*,
@@ -58,6 +61,15 @@ impl siginfo_t {
         };
 
         self.siginfo_fields.common_mut().first = pid_uid;
+    }
+
+    /// Gets the sender fields for a signal with code `SI_USER` or `SI_TKILL`.
+    pub(crate) fn kill_sender_pid_uid(&self) -> Option<(Pid, Uid)> {
+        if !matches!(self.si_code, SI_USER | SI_TKILL) {
+            return None;
+        }
+        let sender = self.siginfo_fields.common().first.piduid();
+        Some((sender.pid, sender.uid))
     }
 
     pub(crate) fn set_pid_uid_by(&mut self, ctx: &Context) {

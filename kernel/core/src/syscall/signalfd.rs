@@ -309,12 +309,17 @@ trait ToSignalfdSiginfo {
 impl ToSignalfdSiginfo for Box<dyn Signal> {
     fn to_signalfd_siginfo(&self) -> SignalfdSiginfo {
         let siginfo = self.to_info();
+        // Linux copies the sender fields for both kill and thread-directed signals.
+        // See <https://github.com/torvalds/linux/blob/v7.0/fs/signalfd.c>.
+        let (pid, uid) = siginfo
+            .kill_sender_pid_uid()
+            .map_or((0, 0), |(pid, uid)| (pid, uid.into()));
         SignalfdSiginfo {
             ssi_signo: siginfo.si_signo as _,
             ssi_errno: siginfo.si_errno,
             ssi_code: siginfo.si_code,
-            ssi_pid: 0,
-            ssi_uid: 0,
+            ssi_pid: pid,
+            ssi_uid: uid,
             ssi_fd: 0,
             ssi_tid: 0,
             ssi_band: 0,
