@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 
 #define NS_PER_SEC INT64_C(1000000000)
 /* A latency regression envelope for a lightly loaded test VM. */
@@ -67,5 +68,35 @@ FN_TEST(periodic_timer_delivery)
 			 timer.it_value.tv_usec == 0 &&
 			 timer.it_interval.tv_sec == 0 &&
 			 timer.it_interval.tv_usec == 0);
+}
+END_TEST()
+
+FN_TEST(alarm_clears_periodic_interval)
+{
+	const unsigned int alarm_secs = 60;
+	const struct itimerval periodic = {
+		.it_value = { .tv_sec = 2 * alarm_secs },
+		.it_interval = { .tv_sec = alarm_secs },
+	};
+	struct itimerval state;
+
+	TEST_SUCC(setitimer(ITIMER_REAL, &periodic, NULL));
+	TEST_RES(alarm(alarm_secs), _ret > 0);
+	TEST_RES(getitimer(ITIMER_REAL, &state),
+		 _ret == 0 && state.it_interval.tv_sec == 0 &&
+			 state.it_interval.tv_usec == 0 &&
+			 (state.it_value.tv_sec > 0 ||
+			  state.it_value.tv_usec > 0) &&
+			 (state.it_value.tv_sec < alarm_secs ||
+			  (state.it_value.tv_sec == alarm_secs &&
+			   state.it_value.tv_usec == 0)));
+
+	TEST_SUCC(setitimer(ITIMER_REAL, &periodic, NULL));
+	TEST_RES(alarm(0), _ret > 0);
+	TEST_RES(getitimer(ITIMER_REAL, &state),
+		 _ret == 0 && state.it_interval.tv_sec == 0 &&
+			 state.it_interval.tv_usec == 0 &&
+			 state.it_value.tv_sec == 0 &&
+			 state.it_value.tv_usec == 0);
 }
 END_TEST()

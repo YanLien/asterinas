@@ -24,6 +24,9 @@ pub(super) fn sys_alarm(seconds: u32, ctx: &Context) -> Result<SyscallReturn> {
         remaining_secs += 1;
     }
 
+    // Clear the interval inherited from setitimer when arming or canceling the alarm.
+    // Reference: <https://code.googlesource.com/linux/torvalds/linux/+/dab01c597f6bd40e0efe7da967b8374ca1971b79/kernel/time/itimer.c#306>.
+    timer_guard.set_interval(Duration::ZERO);
     if seconds == 0 {
         // Clear previous timer
         timer_guard.cancel();
