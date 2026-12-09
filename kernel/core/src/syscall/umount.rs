@@ -7,12 +7,11 @@ use crate::{
     syscall::constants::MAX_FILENAME_LEN,
 };
 
-pub(super) fn sys_umount(path_addr: Vaddr, flags: u64, ctx: &Context) -> Result<SyscallReturn> {
+pub(super) fn sys_umount(path_addr: Vaddr, flags: u32, ctx: &Context) -> Result<SyscallReturn> {
+    let umount_flags = UmountFlags::from_bits(flags)
+        .ok_or_else(|| errno!(EINVAL, "unsupported unmount flags"))?;
     let path_name = ctx.user_space().read_cstring(path_addr, MAX_FILENAME_LEN)?;
-    let umount_flags = UmountFlags::from_bits_truncate(flags as u32);
     debug!("path = {:?}, flags = {:?}", path_name, umount_flags);
-
-    umount_flags.check_unsupported_flags()?;
 
     let path_name = path_name.to_string_lossy();
     let fs_path = FsPath::from_fd_at(AT_FDCWD, &path_name, EmptyPathStr::Reject)?;
@@ -49,19 +48,5 @@ bitflags! {
         const MNT_DETACH      = 0x00000002; // Just detach from the tree.
         const MNT_EXPIRE      = 0x00000004; // Mark for expiry.
         const UMOUNT_NOFOLLOW = 0x00000008; // Don't follow symlink on umount.
-    }
-}
-
-impl UmountFlags {
-    fn check_unsupported_flags(&self) -> Result<()> {
-        let supported_flags = UmountFlags::MNT_FORCE
-            | UmountFlags::MNT_DETACH
-            | UmountFlags::MNT_EXPIRE
-            | UmountFlags::UMOUNT_NOFOLLOW;
-        let unsupported_flags = *self - supported_flags;
-        if !unsupported_flags.is_empty() {
-            return Err(errno!(EINVAL, "unsupported flags"));
-        }
-        Ok(())
     }
 }
