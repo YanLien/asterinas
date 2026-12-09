@@ -40,7 +40,7 @@ pub(crate) enum LinuxSchedPolicy {
     Fifo = 1,
     RoundRobin = 2,
     Batch = 3, // Not supported.
-    Iso = 4,   // Reserved but not implemented yet on Linux.
+    // Linux reserves 4 for SCHED_ISO.
     Idle = 5,
     Deadline = 6, // Not supported.
     Ext = 7,      // Not supported.

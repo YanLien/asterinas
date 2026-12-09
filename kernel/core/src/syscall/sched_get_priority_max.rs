@@ -28,7 +28,6 @@ pub(super) const fn sched_priority_range(policy: LinuxSchedPolicy) -> RangeInclu
         LinuxSchedPolicy::Fifo | LinuxSchedPolicy::RoundRobin => RT_PRIORITY_RANGE,
         LinuxSchedPolicy::Normal
         | LinuxSchedPolicy::Batch
-        | LinuxSchedPolicy::Iso
         | LinuxSchedPolicy::Idle
         | LinuxSchedPolicy::Deadline
         | LinuxSchedPolicy::Ext => 0..=0,

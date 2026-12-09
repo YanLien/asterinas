@@ -126,10 +126,9 @@ impl TryFrom<LinuxSchedAttr> for SchedPolicy {
             // latter policy are invisible to the user API.
             LinuxSchedPolicy::Idle => SchedPolicy::Fair(Nice::MAX),
 
-            LinuxSchedPolicy::Batch
-            | LinuxSchedPolicy::Iso
-            | LinuxSchedPolicy::Deadline
-            | LinuxSchedPolicy::Ext => return Err(errno!(EINVAL, "invalid scheduling policy")),
+            LinuxSchedPolicy::Batch | LinuxSchedPolicy::Deadline | LinuxSchedPolicy::Ext => {
+                return Err(errno!(EINVAL, "invalid scheduling policy"));
+            }
         })
     }
 }

@@ -50,10 +50,15 @@ END_TEST()
 
 FN_TEST(sched_prio_limit)
 {
+	/* Linux reserves policy 4 for SCHED_ISO. */
+	const int reserved_iso_policy = 4;
+
 	TEST_ERRNO(sched_get_priority_max(-100), EINVAL);
 	TEST_ERRNO(sched_get_priority_max(1234567890), EINVAL);
+	TEST_ERRNO(sched_get_priority_max(reserved_iso_policy), EINVAL);
 	TEST_ERRNO(sched_get_priority_min(-100), EINVAL);
 	TEST_ERRNO(sched_get_priority_min(1234567890), EINVAL);
+	TEST_ERRNO(sched_get_priority_min(reserved_iso_policy), EINVAL);
 
 	TEST_RES(sched_get_priority_max(SCHED_OTHER), _ret == 0);
 	TEST_RES(sched_get_priority_min(SCHED_OTHER), _ret == 0);
