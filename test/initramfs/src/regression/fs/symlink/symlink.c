@@ -3,7 +3,9 @@
 #define _GNU_SOURCE
 
 #include <fcntl.h>
+#include <stdint.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -54,6 +56,25 @@ FN_TEST(open_creat_excl_nofollow_symlink)
 	TEST_ERRNO(open(DIRECTORY_SYMLINK,
 			O_CREAT | O_EXCL | O_NOFOLLOW | O_RDWR, 0644),
 		   EEXIST);
+}
+END_TEST()
+
+FN_TEST(readlink_takes_signed_buffer_size)
+{
+	const unsigned long upper_word = UINT64_C(1) << 32;
+	char buf[32];
+
+	TEST_ERRNO(syscall(SYS_readlinkat, AT_FDCWD, REGULAR_SYMLINK, buf, -1L),
+		   EINVAL);
+	TEST_ERRNO(syscall(SYS_readlinkat, AT_FDCWD, NULL, buf, upper_word),
+		   EINVAL);
+	TEST_RES(syscall(SYS_readlinkat, AT_FDCWD, REGULAR_SYMLINK, buf,
+			 upper_word | 2),
+		 _ret == 2 && memcmp(buf, "fi", 2) == 0);
+
+#ifdef SYS_readlink
+	TEST_ERRNO(syscall(SYS_readlink, REGULAR_SYMLINK, buf, -1L), EINVAL);
+#endif
 }
 END_TEST()
 

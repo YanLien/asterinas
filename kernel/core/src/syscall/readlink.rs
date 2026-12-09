@@ -19,11 +19,11 @@ pub(super) fn sys_readlinkat(
     dirfd: RawFileDesc,
     path_addr: Vaddr,
     usr_buf_addr: Vaddr,
-    usr_buf_len: usize,
+    usr_buf_len: i32,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
-    if usr_buf_len == 0 {
-        return Err(errno!(EINVAL, "the buffer length is zero"));
+    if usr_buf_len <= 0 {
+        return Err(errno!(EINVAL, "the buffer length must be positive"));
     }
 
     let user_space = ctx.user_space();
@@ -48,7 +48,7 @@ pub(super) fn sys_readlinkat(
     };
 
     let bytes = link_path.as_bytes();
-    let write_len = bytes.len().min(usr_buf_len);
+    let write_len = bytes.len().min(usr_buf_len as usize);
     user_space.write_bytes(usr_buf_addr, &bytes[..write_len])?;
     Ok(SyscallReturn::Return(write_len as _))
 }
@@ -56,7 +56,7 @@ pub(super) fn sys_readlinkat(
 pub(super) fn sys_readlink(
     path_addr: Vaddr,
     usr_buf_addr: Vaddr,
-    usr_buf_len: usize,
+    usr_buf_len: i32,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
     sys_readlinkat(AT_FDCWD, path_addr, usr_buf_addr, usr_buf_len, ctx)
