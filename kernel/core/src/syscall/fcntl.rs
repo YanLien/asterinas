@@ -71,11 +71,9 @@ fn handle_getfd(fd: FileDesc, ctx: &Context) -> Result<SyscallReturn> {
 }
 
 fn handle_setfd(fd: FileDesc, arg: u64, ctx: &Context) -> Result<SyscallReturn> {
-    let flags = if arg > u64::from(u8::MAX) {
-        return Err(errno!(EINVAL, "invalid fd flags"));
-    } else {
-        FdFlags::from_bits(arg as u8).ok_or_else(|| errno!(EINVAL, "invalid fd flags"))?
-    };
+    // Linux only checks the FD_CLOEXEC bit and ignores all other bits.
+    // Reference: <https://kernel.googlesource.com/pub/scm/linux/kernel/git/torvalds/linux/+/69050f8d6d075dc01af7a5f2f550a8067510366f/fs/fcntl.c#471>.
+    let flags = FdFlags::from_bits_retain((arg as u8) & FdFlags::CLOEXEC.bits());
 
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
     file_table.read_with(|inner| {

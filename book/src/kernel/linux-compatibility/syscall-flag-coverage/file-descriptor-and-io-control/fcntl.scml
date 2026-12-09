@@ -8,8 +8,8 @@ fcntl(fd, cmd = F_DUPFD | F_DUPFD_CLOEXEC, arg);
 // or SIGIO/SIGURG owner process (F_GETOWN)
 fcntl(fd, cmd = F_GETFD | F_GETFL | F_GETOWN);
 
-// Set file descriptor flags
-fcntl(fd, cmd = F_SETFD, arg = FD_CLOEXEC);
+// Set or clear close-on-exec using FD_CLOEXEC. Other bits are ignored.
+fcntl(fd, cmd = F_SETFD, arg);
 
 // Set file status flags
 fcntl(fd, cmd = F_SETFL, arg = <ignore_flags> | <can_change_flags>);

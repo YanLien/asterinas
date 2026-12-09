@@ -121,6 +121,21 @@ FN_TEST(dup_zero_rlimit)
 }
 END_TEST()
 
+FN_TEST(setfd_ignores_unknown_flags)
+{
+	const int unknown_flags = INT_MAX & ~FD_CLOEXEC;
+	int new_fd = CHECK(dup(fd));
+
+	TEST_SUCC(fcntl(new_fd, F_SETFD, FD_CLOEXEC | unknown_flags));
+	TEST_RES(fcntl(new_fd, F_GETFD), _ret == FD_CLOEXEC);
+	TEST_SUCC(fcntl(new_fd, F_SETFD, unknown_flags));
+	TEST_RES(fcntl(new_fd, F_GETFD), _ret == 0);
+
+	CHECK(close(new_fd));
+	TEST_ERRNO(fcntl(new_fd, F_SETFD, unknown_flags), EBADF);
+}
+END_TEST()
+
 FN_TEST(flock_overflow)
 {
 	struct flock fl;
