@@ -57,6 +57,18 @@ pub(in crate::arch) unsafe fn init_on_bsp(io_mem_builder: &IoMemAllocatorBuilder
 /// 2. It is called before any other public functions of this module is called
 ///    on this AP.
 pub(in crate::arch) unsafe fn init_on_ap() {
+    let hart = crate::arch::boot::smp::get_current_hart_id();
+    {
+        let plics = IRQ_CHIP.get().unwrap().plics.lock();
+        for plic in plics.iter() {
+            if plic.managed_harts().any(|id| id == hart) {
+                // OpenSBI warm initialization sets the S-mode threshold to 7.
+                // See <https://github.com/riscv-software-src/opensbi/blob/v1.7/lib/utils/irqchip/plic.c#L181>.
+                plic.set_threshold(hart, 0);
+            }
+        }
+    }
+
     // SAFETY: Accessing the `sie` CSR to enable the external interrupt is safe
     // here due to the same reasons mentioned in `init`.
     unsafe { riscv::register::sie::set_sext() };
@@ -205,4 +217,20 @@ pub(super) struct InterruptSourceOnChip {
     index: usize,
     /// Interrupt source number on the interrupt controller.
     interrupt: u32,
+}
+
+#[cfg(ktest)]
+mod tests {
+    use super::IRQ_CHIP;
+    use crate::prelude::*;
+
+    #[ktest]
+    fn plic_thresholds_allow_interrupts_after_hart_start() {
+        let plics = IRQ_CHIP.get().unwrap().plics.lock();
+        for plic in plics.iter() {
+            for hart in plic.managed_harts() {
+                assert_eq!(plic.read_threshold(hart), 0);
+            }
+        }
+    }
 }

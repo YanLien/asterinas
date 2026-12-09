@@ -75,13 +75,25 @@ impl Plic {
 
     /// Sets the threshold for a specific target (hart).
     pub(super) fn set_threshold(&self, hart: u32, threshold: u32) {
-        let target = *self.hart_to_target_mapping.get(&hart).unwrap();
-        let offset = Self::THRESHOLD_OFFSET + Self::THRESHOLD_STRIDE * target as usize;
+        let offset = self.threshold_offset(hart);
 
         // SAFETY: The calculation of `offset` follows RISC-V PLIC's
         // specification and is guaranteed to be valid.
         // Reference: <https://github.com/riscv/riscv-plic-spec>.
         unsafe { self.io_mem.write_once(offset, &threshold) };
+    }
+
+    #[cfg(ktest)]
+    pub(super) fn read_threshold(&self, hart: u32) -> u32 {
+        let offset = self.threshold_offset(hart);
+
+        // SAFETY: The hart has a valid context, and its threshold register is readable.
+        unsafe { self.io_mem.read_once::<u32>(offset) }
+    }
+
+    fn threshold_offset(&self, hart: u32) -> usize {
+        let target = self.hart_to_target_mapping[&hart] as usize;
+        Self::THRESHOLD_OFFSET + Self::THRESHOLD_STRIDE * target
     }
 
     /// Claims the highest priority pending interrupt for a specific target (hart).
