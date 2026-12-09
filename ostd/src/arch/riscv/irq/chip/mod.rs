@@ -107,15 +107,15 @@ impl IrqChip {
 
     /// Claims an external interrupt that is pending on a specific hart.
     ///
-    /// It returns the software IRQ number if there's a pending interrupt on the
-    /// hart, otherwise it will return `None`.
+    /// Skips PLICs without a context for the hart. Returns the mapped IRQ line
+    /// for a claimed source, or `None` if there is no mapped claim.
     pub(in crate::arch) fn claim_interrupt(&self, hart: u32) -> Option<HwIrqLine> {
         self.plics
             .lock()
             .iter()
             .enumerate()
             .find_map(|(index, plic)| {
-                let interrupt = plic.claim_interrupt(hart);
+                let interrupt = plic.claim_interrupt(hart)?;
                 plic.interrupt_number_mapping(interrupt)
                     .map(|irq_num| HwIrqLine {
                         irq_num,
@@ -205,4 +205,28 @@ pub(super) struct InterruptSourceOnChip {
     index: usize,
     /// Interrupt source number on the interrupt controller.
     interrupt: u32,
+}
+
+#[cfg(ktest)]
+mod tests {
+    use super::IRQ_CHIP;
+    use crate::prelude::*;
+
+    #[ktest]
+    fn claim_interrupt_without_plic_context() {
+        let chip = IRQ_CHIP.get().unwrap();
+        // A PLIC need not have a context for every hart in the system.
+        let hart = {
+            let plics = chip.plics.lock();
+            (0..)
+                .find(|hart| {
+                    plics
+                        .iter()
+                        .all(|plic| !plic.managed_harts().any(|id| id == *hart))
+                })
+                .unwrap()
+        };
+
+        assert!(chip.claim_interrupt(hart).is_none());
+    }
 }

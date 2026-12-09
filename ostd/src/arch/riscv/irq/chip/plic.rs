@@ -85,14 +85,18 @@ impl Plic {
     }
 
     /// Claims the highest priority pending interrupt for a specific target (hart).
-    pub(super) fn claim_interrupt(&self, hart: u32) -> u32 {
-        let target = *self.hart_to_target_mapping.get(&hart).unwrap();
+    ///
+    /// Returns `None` if this PLIC has no context for the hart or no interrupt
+    /// is pending for that context.
+    pub(super) fn claim_interrupt(&self, hart: u32) -> Option<u32> {
+        let target = *self.hart_to_target_mapping.get(&hart)?;
         let offset = Self::CLAIM_COMPLETE_OFFSET + Self::CLAIM_COMPLETE_STRIDE * target as usize;
 
         // SAFETY: The calculation of `offset` follows RISC-V PLIC's
         // specification and is guaranteed to be valid.
         // Reference: <https://github.com/riscv/riscv-plic-spec>.
-        unsafe { self.io_mem.read_once::<u32>(offset) }
+        let source = unsafe { self.io_mem.read_once::<u32>(offset) };
+        (source != 0).then_some(source)
     }
 
     /// Completes the interrupt for a specific target (hart) and interrupt source.
@@ -130,10 +134,8 @@ impl Plic {
             self.set_threshold(hart, 0);
 
             // Clear all pending claims.
-            while let irq_num = self.claim_interrupt(hart)
-                && irq_num != 0
-            {
-                self.complete_interrupt(hart, irq_num);
+            while let Some(source) = self.claim_interrupt(hart) {
+                self.complete_interrupt(hart, source);
             }
         }
     }
