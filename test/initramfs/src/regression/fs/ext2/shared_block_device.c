@@ -8,6 +8,8 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #include "../../common/test.h"
@@ -92,6 +94,34 @@ FN_TEST(mounts_of_same_block_device_reject_different_readonly_flags)
 		   EBUSY);
 	TEST_SUCC(umount_block_device(PRIMARY_MOUNT));
 
+	TEST_SUCC(close_block_device(block_device_fd));
+}
+END_TEST()
+
+FN_TEST(statfs_reports_filesystem_readonly_on_other_mounts)
+{
+	int block_device_fd = CHECK(open_block_device(BLOCK_VDC_EXT2));
+	CHECK(mount_block_device(block_device_fd, PRIMARY_MOUNT, "ext2", 0));
+	CHECK(mount_block_device(block_device_fd, SECONDARY_MOUNT, "ext2", 0));
+	int dir_fd = CHECK(open(SECONDARY_MOUNT, O_RDONLY | O_DIRECTORY));
+
+	struct statfs info = { 0 };
+	TEST_SUCC(fstatfs(dir_fd, &info));
+	TEST_RES(info.f_flags, (_ret & ST_RDONLY) == 0);
+
+	// A filesystem remount also changes flags reported through other mounts.
+	CHECK(mount(NULL, PRIMARY_MOUNT, NULL, MS_REMOUNT | MS_RDONLY, NULL));
+	TEST_SUCC(statfs(PRIMARY_MOUNT, &info));
+	TEST_RES(info.f_flags, _ret & ST_RDONLY);
+	TEST_SUCC(fstatfs(dir_fd, &info));
+	TEST_RES(info.f_flags, _ret & ST_RDONLY);
+
+	TEST_SUCC(mount(NULL, PRIMARY_MOUNT, NULL, MS_REMOUNT, NULL));
+	TEST_SUCC(fstatfs(dir_fd, &info));
+	TEST_RES(info.f_flags, (_ret & ST_RDONLY) == 0);
+	TEST_SUCC(close(dir_fd));
+	TEST_SUCC(umount_block_device(SECONDARY_MOUNT));
+	TEST_SUCC(umount_block_device(PRIMARY_MOUNT));
 	TEST_SUCC(close_block_device(block_device_fd));
 }
 END_TEST()

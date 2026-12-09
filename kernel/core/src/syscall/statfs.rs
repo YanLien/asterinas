@@ -94,11 +94,9 @@ struct Statfs {
 
 impl Statfs {
     fn new(mount: &Mount) -> Self {
-        let sb = mount.fs().sb();
-        // TODO: Make `SuperBlock` correctly implement and maintain `FsFlags`,
-        // so they can be retrieved directly here.
-        let statfs_flags =
-            StatfsFlags::new(mount.flags(), FsFlags::from_bits_truncate(sb.flags as u32));
+        let fs = mount.fs();
+        let sb = fs.sb();
+        let statfs_flags = StatfsFlags::new(mount.flags(), fs.flags());
         Self {
             f_type: sb.magic,
             f_bsize: sb.bsize,
@@ -147,8 +145,11 @@ bitflags! {
 
 impl StatfsFlags {
     fn new(per_mount_flags: PerMountFlags, fs_flags: FsFlags) -> Self {
-        let mut statfs_flags = StatfsFlags::from_bits_truncate(per_mount_flags.bits());
-        statfs_flags |= StatfsFlags::from_bits_truncate(fs_flags.bits());
+        let mut statfs_flags = Self::from_bits_truncate(per_mount_flags.bits());
+        // Report the filesystem-wide read-only state enforced by the VFS.
+        if fs_flags.contains(FsFlags::RDONLY) {
+            statfs_flags |= Self::ST_RDONLY;
+        }
 
         // Some bits in `StatfsFlags` do not correspond directly to bits in
         // `PerMountFlags` and `FsFlags`, so we need to populate them manually.

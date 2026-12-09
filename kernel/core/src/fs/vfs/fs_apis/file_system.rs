@@ -87,7 +87,6 @@ pub(crate) struct SuperBlock {
     pub fsid: u64,
     pub namelen: usize,
     pub frsize: usize,
-    pub flags: u64,
     pub container_dev_id: DeviceId,
 }
 
@@ -109,7 +108,6 @@ impl SuperBlock {
             fsid: 0,
             namelen: name_max_len,
             frsize: block_size,
-            flags: 0,
             container_dev_id: dev_id,
         }
     }
