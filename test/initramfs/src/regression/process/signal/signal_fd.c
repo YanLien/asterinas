@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
@@ -37,6 +38,31 @@ FN_TEST(receive_ignored_signal)
 		 _ret == sizeof(fdsi) && fdsi.ssi_signo == SIGUSR1);
 	TEST_RES(read(sfd, &fdsi, sizeof(fdsi)),
 		 _ret == sizeof(fdsi) && fdsi.ssi_signo == SIGUSR2);
+}
+END_TEST()
+
+FN_TEST(update_signalfd_preserves_flags)
+{
+	int nonblocking_fd =
+		CHECK(signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC));
+	int blocking_fd = CHECK(signalfd(-1, &mask, 0));
+	sigset_t new_mask;
+
+	CHECK(sigemptyset(&new_mask));
+	CHECK(sigaddset(&new_mask, SIGUSR2));
+	TEST_RES(signalfd(nonblocking_fd, &new_mask, 0),
+		 _ret == nonblocking_fd);
+	TEST_RES(fcntl(nonblocking_fd, F_GETFL),
+		 _ret >= 0 && (_ret & O_NONBLOCK));
+	TEST_RES(fcntl(nonblocking_fd, F_GETFD), _ret == FD_CLOEXEC);
+	TEST_RES(signalfd(blocking_fd, &new_mask, SFD_NONBLOCK | SFD_CLOEXEC),
+		 _ret == blocking_fd);
+	TEST_RES(fcntl(blocking_fd, F_GETFL),
+		 _ret >= 0 && !(_ret & O_NONBLOCK));
+	TEST_RES(fcntl(blocking_fd, F_GETFD), _ret == 0);
+
+	CHECK(close(blocking_fd));
+	CHECK(close(nonblocking_fd));
 }
 END_TEST()
 
