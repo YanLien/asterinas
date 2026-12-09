@@ -303,6 +303,33 @@ impl Dentry {
         DentryFlags::from_bits(flags).unwrap()
     }
 
+    pub(super) fn is_removed_directory(&self) -> bool {
+        debug_assert_eq!(self.type_, InodeType::Dir);
+        if self.flags().contains(DentryFlags::REMOVED) {
+            return true;
+        }
+
+        // Revalidation can replace a cached dentry while a working directory
+        // still refers to it. In that case consult the retained directory inode.
+        let parent_revalidates = self.parent().is_some_and(|parent| {
+            parent.dir_state.as_ref().is_some_and(|state| {
+                state
+                    .revalidation_policy
+                    .contains(RevalidationPolicy::REVALIDATE_EXISTS)
+            })
+        });
+        parent_revalidates
+            && self
+                .inode()
+                .metadata()
+                .is_ok_and(|metadata| metadata.nr_hard_links == 0)
+    }
+
+    fn mark_removed(&self) {
+        self.flags
+            .fetch_or(DentryFlags::REMOVED.bits(), Ordering::Relaxed);
+    }
+
     /// Checks if this dentry is a descendant of or the same as the given
     /// ancestor dentry.
     pub(in crate::fs) fn is_equal_or_descendant_of(&self, ancestor: &Arc<Self>) -> bool {
@@ -773,6 +800,7 @@ impl DirDentry<'_> {
         }
 
         remove_child_fn(dir_inode.as_ref(), &child_dentry)?;
+        child_dentry.mark_removed();
         if cached_child.is_some() {
             children.upgrade().delete(name);
         }
@@ -845,6 +873,9 @@ impl DirDentry<'_> {
 
             match mode {
                 RenameMode::Replace | RenameMode::NoReplace => {
+                    if let Some(replaced_dentry) = new_dentry {
+                        replaced_dentry.mark_removed();
+                    }
                     children.delete(old_name);
                     old_dentry
                         .name_and_parent
@@ -913,6 +944,9 @@ impl DirDentry<'_> {
 
             match mode {
                 RenameMode::Replace | RenameMode::NoReplace => {
+                    if let Some(replaced_dentry) = new_dentry {
+                        replaced_dentry.mark_removed();
+                    }
                     old_children.delete(old_name);
                     old_dentry
                         .name_and_parent
@@ -1057,6 +1091,7 @@ bitflags! {
     #[derive(Clone, Copy, Debug)]
     struct DentryFlags: u32 {
         const MOUNTED = 1 << 0;
+        const REMOVED = 1 << 1;
     }
 }
 

@@ -946,6 +946,9 @@ impl Path {
     pub(crate) fn inode(&self) -> &Arc<dyn Inode>;
     pub(crate) fn type_(&self) -> InodeType;
     pub(crate) fn name(&self) -> String;
+    /// Checks whether this directory entry was removed or replaced.
+    /// This method must be called on a directory.
+    pub(crate) fn is_removed_directory(&self) -> bool;
 
     /// Creates a `Path` by making an inode of the `type_` with the `mode`.
     pub(crate) fn mknod(&self, name: &str, mode: InodeMode, type_: MknodType) -> Result<Self> {

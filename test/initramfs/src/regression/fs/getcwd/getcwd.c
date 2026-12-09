@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <sched.h>
 #include <string.h>
@@ -27,6 +28,49 @@ FN_TEST(getcwd_small_buffer_returns_erange)
 {
 	char small[1];
 	TEST_ERRNO(getcwd(small, 1), ERANGE);
+}
+END_TEST()
+
+FN_TEST(getcwd_after_removing_directory)
+{
+	char dir[] = "/tmp/getcwd-removed-XXXXXX";
+	char cwd[PATH_MAX];
+	CHECK_WITH(mkdtemp(dir), _ret != NULL);
+	CHECK(chdir(dir));
+	CHECK(rmdir(dir));
+
+	TEST_ERRNO(syscall(SYS_getcwd, cwd, sizeof(cwd)), ENOENT);
+	TEST_SUCC(chdir("/"));
+}
+END_TEST()
+
+FN_TEST(getcwd_after_replacing_directory)
+{
+	char dir[] = "/tmp/getcwd-replaced-XXXXXX";
+	char cwd[PATH_MAX];
+	CHECK_WITH(mkdtemp(dir), _ret != NULL);
+	int parent = CHECK(open(dir, O_RDONLY | O_DIRECTORY));
+	CHECK(mkdirat(parent, "cwd", 0755));
+	CHECK(mkdirat(parent, "same-parent", 0755));
+	CHECK(mkdirat(parent, "other-parent", 0755));
+	CHECK(mkdirat(parent, "other-parent/replacement", 0755));
+
+	CHECK(fchdir(parent));
+	CHECK(chdir("cwd"));
+	CHECK(renameat(parent, "same-parent", parent, "cwd"));
+	TEST_ERRNO(syscall(SYS_getcwd, cwd, sizeof(cwd)), ENOENT);
+
+	// Enter the replacement, then replace it with a directory from another parent.
+	CHECK(fchdir(parent));
+	CHECK(chdir("cwd"));
+	CHECK(renameat(parent, "other-parent/replacement", parent, "cwd"));
+	TEST_ERRNO(syscall(SYS_getcwd, cwd, sizeof(cwd)), ENOENT);
+
+	TEST_SUCC(chdir("/"));
+	TEST_SUCC(unlinkat(parent, "cwd", AT_REMOVEDIR));
+	TEST_SUCC(unlinkat(parent, "other-parent", AT_REMOVEDIR));
+	TEST_SUCC(close(parent));
+	TEST_SUCC(rmdir(dir));
 }
 END_TEST()
 

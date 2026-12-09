@@ -51,6 +51,7 @@ mod tests {
             vfs::{
                 file_system::FileSystem,
                 inode::{Inode, MknodType},
+                path::{Mount, Path},
             },
         },
         prelude::*,
@@ -107,6 +108,27 @@ mod tests {
 
         delete_node(char_node(path, 240, 1)).unwrap();
         assert_missing("__devtmpfs_ktest_create");
+    }
+
+    #[ktest]
+    fn retained_directory_detects_removal() {
+        worker::init_for_ktest();
+
+        let dir_name = "__devtmpfs_ktest_retained";
+        let node_path = "__devtmpfs_ktest_retained/event0";
+        create_node(char_node(node_path, 240, 5)).unwrap();
+
+        let root = Path::new_root(Mount::new_pseudo(singleton().clone()).unwrap());
+        let retained = root.lookup_child(dir_name).unwrap();
+        // Revalidation creates a fresh dentry for the same directory inode.
+        let revalidated = root.lookup_child(dir_name).unwrap();
+        assert!(!retained.is_removed_directory());
+        assert_ne!(retained, revalidated);
+
+        // The worker prunes the empty directory directly in the backing filesystem.
+        delete_node(char_node(node_path, 240, 5)).unwrap();
+        assert!(retained.is_removed_directory());
+        assert!(revalidated.is_removed_directory());
     }
 
     #[ktest]

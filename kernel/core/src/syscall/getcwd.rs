@@ -6,11 +6,15 @@ use super::SyscallReturn;
 use crate::{fs::vfs::path::AbsPathResult, prelude::*};
 
 pub(super) fn sys_getcwd(buf: Vaddr, len: usize, ctx: &Context) -> Result<SyscallReturn> {
-    let abs_path = {
+    let path_resolver = {
         let fs_ref = ctx.thread_local.borrow_fs();
-        let path_resolver = fs_ref.resolver().read();
-        path_resolver.make_abs_path(path_resolver.cwd())
+        fs_ref.resolver().read().clone()
     };
+    let cwd = path_resolver.cwd();
+    if cwd.is_removed_directory() {
+        return Err(errno!(ENOENT, "the current working directory was removed"));
+    }
+    let abs_path = path_resolver.make_abs_path(cwd);
 
     debug!("getcwd: {:?}", abs_path);
 
