@@ -6,6 +6,7 @@ set -e
 
 ./futex/futex_requeue
 
+./pipe/fadvise
 ./pipe/pipe_err
 ./pipe/process_pipe_available
 ./pipe/short_rw
