@@ -165,6 +165,7 @@ TEST_TMPDIR=/ext2 ./name_max/name_max
 ./procfs/tid
 
 ./pseudofs/fallocate
+./pseudofs/fadvise
 ./pseudofs/memfd_access_err
 ./pseudofs/memfd_create
 ./pseudofs/pseudo_dentry

@@ -20,7 +20,7 @@ enum FadviseBehavior {
 pub(super) fn sys_fadvise64(
     raw_fd: RawFileDesc,
     offset: usize,
-    len: usize,
+    len: i64,
     advice: i32,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
@@ -36,6 +36,7 @@ pub(super) fn sys_fadvise64(
     let _file = get_file_fast!(&mut file_table, raw_fd.try_into()?);
 
     match behavior {
+        _ if len < 0 => return Err(errno!(EINVAL, "the advised length is negative")),
         FadviseBehavior::Normal => {
             warn!("POSIX_FADV_NORMAL is ignored");
         }
