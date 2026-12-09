@@ -132,6 +132,8 @@ bitflags! {
         const ST_NOEXEC      = 1 << 3;
         /// Writes are synced at once.
         const ST_SYNCHRONOUS = 1 << 4;
+        /// The `f_flags` field is supported.
+        const ST_VALID       = 1 << 5;
         /// Allow mandatory locks on an FS.
         const ST_MANDLOCK    = 1 << 6;
         /// Do not update access times.
@@ -147,7 +149,7 @@ bitflags! {
 
 impl StatfsFlags {
     fn new(per_mount_flags: PerMountFlags, fs_flags: FsFlags) -> Self {
-        let mut statfs_flags = StatfsFlags::from_bits_truncate(per_mount_flags.bits());
+        let mut statfs_flags = Self::ST_VALID | Self::from_bits_truncate(per_mount_flags.bits());
         statfs_flags |= StatfsFlags::from_bits_truncate(fs_flags.bits());
 
         // Some bits in `StatfsFlags` do not correspond directly to bits in
