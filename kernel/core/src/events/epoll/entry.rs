@@ -350,7 +350,9 @@ impl ReadySet {
         let entries = self.entries.lock();
 
         if !entries.is_empty() {
-            IoEvents::IN
+            // Linux reports both read events when an epoll descriptor is ready.
+            // See <https://github.com/torvalds/linux/blob/v6.12/fs/eventpoll.c#L901-L906>.
+            IoEvents::IN | IoEvents::RDNORM
         } else {
             IoEvents::empty()
         }

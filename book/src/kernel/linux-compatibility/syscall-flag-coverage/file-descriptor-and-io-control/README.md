@@ -113,6 +113,10 @@ Supported functionality in SCML:
 {{#include epoll_ctl.scml}}
 ```
 
+When adding or modifying a watch for an already-readable epoll descriptor,
+`EPOLLRDNORM` can report its normal read readiness.
+Use `EPOLLIN` for notifications when the watched epoll descriptor becomes readable.
+
 Unsupported flags in events:
 * `EPOLLEXCLUSIVE`
 * `EPOLLWAKEUP`
