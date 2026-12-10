@@ -26,7 +26,7 @@ The interval between samples in seconds (default 0.1).
 
 `--parse <PATH>`:
 
-Parse a collected JSON profile file into other formats.
+Read a collected JSON profile and export it in the selected format.
 
 `--format <FORMAT>`:
 
@@ -48,8 +48,11 @@ The mask of the CPU to generate traces for in the output profile data
 
 The path to the output profile data file.
 
-If the user does not specify the output path, it will be generated from
-the crate name, current time stamp and the format.
+When collecting samples,
+the default output path is based on the crate name, timestamp, and format.
+When parsing a profile,
+the default uses the input directory and file stem with the selected format's extension.
+Choose an explicit output path if the default refers to the input file.
 
 ## Examples
 
@@ -72,4 +75,10 @@ to generate the folded format for flame graph.
 
 ```bash
 cargo osdk profile --parse trace.json --output trace.folded
+```
+
+To export a JSON profile containing only samples for CPU 1, run
+
+```bash
+cargo osdk profile --parse trace.json --cpu-mask 2 --output cpu1.json
 ```

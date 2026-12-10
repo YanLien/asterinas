@@ -11,17 +11,20 @@
 use inferno::flamegraph;
 
 use crate::{
-    cli::{ProfileArgs, ProfileFormat},
+    cli::{DebugProfileOutArgs, ProfileArgs, ProfileFormat},
     commands::util::bin_file_name,
+    error::Errno,
+    error_msg,
     util::{get_kernel_crate, get_target_directory, new_command_checked_exists},
 };
 use regex::Regex;
 use std::{
     collections::HashMap,
-    fs::File,
-    io::{BufRead, Write},
-    path::PathBuf,
-    process::Stdio,
+    fs::{File, OpenOptions},
+    io::{self, BufRead, Write},
+    os::unix::fs::MetadataExt,
+    path::Path,
+    process::{self, Stdio},
     thread, time,
 };
 
@@ -33,20 +36,53 @@ pub fn execute_profile_command(_profile: &str, args: &ProfileArgs) {
     }
 }
 
-fn do_parse_stack_traces(target_file: &PathBuf, args: &ProfileArgs) {
+fn do_parse_stack_traces(target_file: &Path, args: &ProfileArgs) {
     let out_args = &args.out_args;
-    let in_file = File::open(target_file).expect("Failed to open input file");
-    let profile: Profile =
-        serde_json::from_reader(in_file).expect("Failed to parse the input JSON file");
-    let out_file = File::create(out_args.output_path(Some(target_file)))
-        .expect("Failed to create output file");
+    let (in_file, profile) = File::open(target_file)
+        .and_then(|file| {
+            let profile = serde_json::from_reader(&file)?;
+            Ok((file, profile))
+        })
+        .unwrap_or_else(|err| {
+            error_msg!(
+                "failed to read input profile {}: {err}",
+                target_file.display()
+            );
+            process::exit(Errno::ExecuteCommand as _);
+        });
+    let out_path = out_args.output_path(Some(target_file));
+    let out_file = open_profile_output(&in_file, &out_path).unwrap_or_else(|err| {
+        error_msg!(
+            "failed to prepare profile output {}: {err}",
+            out_path.display()
+        );
+        process::exit(Errno::ExecuteCommand as _);
+    });
+    write_profile(profile, out_args, &out_path, out_file);
+}
 
-    let out_format = out_args.format();
-    if matches!(out_format, ProfileFormat::Json) {
-        println!("Warning: parsing JSON profile to the same format.");
-        return;
+fn open_profile_output(in_file: &File, out_path: &Path) -> io::Result<File> {
+    // Check the opened files so aliases and changes to path resolution cannot
+    // cause us to truncate the input.
+    let out_file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(out_path)?;
+    let in_metadata = in_file.metadata()?;
+    let out_metadata = out_file.metadata()?;
+
+    if in_metadata.dev() == out_metadata.dev() && in_metadata.ino() == out_metadata.ino() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the output refers to the input profile. Select a different --output path",
+        ));
     }
-    profile.serialize_to(out_format, out_args.cpu_mask, out_file);
+    if out_metadata.is_file() {
+        out_file.set_len(0)?;
+    }
+
+    Ok(out_file)
 }
 
 macro_rules! profile_round_delimiter {
@@ -132,10 +168,23 @@ fn do_collect_stack_traces(args: &ProfileArgs) {
         out_path.display()
     );
 
-    let out_file = File::create(out_path).expect("Failed to create output file");
-    profile_buffer
-        .cur_profile
-        .serialize_to(out_args.format(), out_args.cpu_mask, out_file);
+    let out_file = File::create(&out_path).expect("Failed to create output file");
+    write_profile(profile_buffer.cur_profile, out_args, &out_path, out_file);
+}
+
+fn write_profile(
+    profile: Profile,
+    out_args: &DebugProfileOutArgs,
+    out_path: &Path,
+    out_file: File,
+) {
+    if let Err(err) = profile.serialize_to(out_args.format(), out_args.cpu_mask, out_file) {
+        error_msg!(
+            "failed to write profile output {}: {err}",
+            out_path.display()
+        );
+        process::exit(Errno::ExecuteCommand as _);
+    }
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -145,21 +194,26 @@ struct Profile {
 }
 
 impl Profile {
-    fn serialize_to<W: Write>(&self, format: ProfileFormat, cpu_mask: u128, mut target: W) {
+    fn serialize_to<W: Write>(
+        mut self,
+        format: ProfileFormat,
+        cpu_mask: u128,
+        mut target: W,
+    ) -> io::Result<()> {
         match format {
             ProfileFormat::Folded => {
                 let folded = self.fold(cpu_mask);
 
                 // Write the folded traces to the target text writer.
                 for (key, count) in folded {
-                    writeln!(&mut target, "{} {}", key, count)
-                        .expect("Failed to write folded output");
+                    writeln!(&mut target, "{key} {count}")?;
                 }
             }
             ProfileFormat::Json => {
-                let filtered = self.filter_cpu(cpu_mask);
-
-                serde_json::to_writer(target, &filtered).expect("Failed to write JSON output");
+                for capture in &mut self.stack_traces {
+                    capture.retain(|cpu_id, _| cpu_selected(cpu_mask, *cpu_id));
+                }
+                serde_json::to_writer(target, &self)?;
             }
             ProfileFormat::FlameGraph => {
                 let folded = self.fold(cpu_mask);
@@ -172,27 +226,11 @@ impl Profile {
 
                 // Generate the flame graph to the target SVG writer.
                 let mut opt = flamegraph::Options::default();
-                flamegraph::from_lines(&mut opt, lines.iter().map(|s| s.as_str()), target).unwrap();
+                flamegraph::from_lines(&mut opt, lines.iter().map(|s| s.as_str()), target)
+                    .map_err(io::Error::other)?;
             }
         }
-    }
-
-    fn filter_cpu(&self, cpu_mask: u128) -> Profile {
-        let filtered_traces = self
-            .stack_traces
-            .iter()
-            .map(|capture| {
-                capture
-                    .iter()
-                    .filter(|(cpu_id, _)| **cpu_id < 128 && cpu_mask & (1u128 << **cpu_id) != 0)
-                    .map(|(cpu_id, stack)| (*cpu_id, stack.clone()))
-                    .collect::<HashMap<_, _>>()
-            })
-            .collect::<Vec<_>>();
-
-        Self {
-            stack_traces: filtered_traces,
-        }
+        Ok(())
     }
 
     fn fold(&self, cpu_mask: u128) -> HashMap<String, u32> {
@@ -200,7 +238,7 @@ impl Profile {
 
         for capture in &self.stack_traces {
             for (cpu_id, stack) in capture {
-                if *cpu_id >= 128 || cpu_mask & (1u128 << *cpu_id) == 0 {
+                if !cpu_selected(cpu_mask, *cpu_id) {
                     continue;
                 }
 
@@ -215,6 +253,10 @@ impl Profile {
     fn nr_stack_traces(&self) -> usize {
         self.stack_traces.len()
     }
+}
+
+fn cpu_selected(cpu_mask: u128, cpu_id: u32) -> bool {
+    cpu_id < u128::BITS && cpu_mask & (1u128 << cpu_id) != 0
 }
 
 #[derive(Debug)]

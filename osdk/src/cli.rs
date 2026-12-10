@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Args, Parser, ValueEnum, crate_version};
 
@@ -235,7 +235,7 @@ pub struct ProfileArgs {
     pub interval: f64,
     #[arg(
         long,
-        help = "Parse a collected JSON profile file into other formats",
+        help = "Read a collected JSON profile and export it in the selected format",
         value_name = "PATH",
         conflicts_with = "samples",
         conflicts_with = "interval"
@@ -309,28 +309,21 @@ impl DebugProfileOutArgs {
 
     /// Get the output path for the profile data.
     ///
-    /// If the user does not specify the output path, it will be generated from
-    /// the current time stamp and the format. The caller can provide a hint
-    /// output path to the file to override the file name.
-    pub fn output_path(&self, hint: Option<&PathBuf>) -> PathBuf {
+    /// Without an explicit output path, use the input path with the selected
+    /// format's extension, or generate a name from the crate and timestamp.
+    pub fn output_path(&self, input: Option<&Path>) -> PathBuf {
         self.output.clone().unwrap_or_else(|| {
             use chrono::{DateTime, offset::Local};
-            let file_stem = if let Some(hint) = hint {
-                format!(
-                    "{}",
-                    hint.parent()
-                        .unwrap()
-                        .join(hint.file_stem().unwrap())
-                        .display()
-                )
-            } else {
-                let crate_name = crate::util::get_kernel_crate().name;
-                let time_stamp = std::time::SystemTime::now();
-                let time_stamp: DateTime<Local> = time_stamp.into();
-                let time_stamp = time_stamp.format("%H%M%S");
-                format!("{}-profile-{}", crate_name, time_stamp)
-            };
-            PathBuf::from(format!("{}.{}", file_stem, self.format().file_extension()))
+            let extension = self.format().file_extension();
+            if let Some(input) = input {
+                return input.with_extension(extension);
+            }
+
+            let crate_name = crate::util::get_kernel_crate().name;
+            let time_stamp = std::time::SystemTime::now();
+            let time_stamp: DateTime<Local> = time_stamp.into();
+            let time_stamp = time_stamp.format("%H%M%S");
+            PathBuf::from(format!("{crate_name}-profile-{time_stamp}.{extension}"))
         })
     }
 }
