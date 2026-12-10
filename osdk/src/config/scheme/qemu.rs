@@ -90,7 +90,7 @@ impl PartialEq for Qemu {
 }
 
 impl Qemu {
-    pub fn apply_qemu_args(&mut self, args: &Vec<String>) {
+    pub fn apply_qemu_args(&mut self, args: &[String]) {
         let mut joined = split_to_kv_array(&self.args);
 
         // Check the soundness of qemu arguments
@@ -146,7 +146,16 @@ pub(crate) struct DaemonScheme {
 
 /// Keys with multiple values
 const MULTI_VALUE_KEYS: &[&str] = &[
-    "-device", "-chardev", "-object", "-netdev", "-drive", "-cdrom",
+    "-device",
+    "-chardev",
+    "-object",
+    "-netdev",
+    "-drive",
+    "-cdrom",
+    "-readconfig",
+    "--readconfig",
+    "-set",
+    "--set",
 ];
 /// Keys with only single value
 const SINGLE_VALUE_KEYS: &[&str] = &["-cpu", "-machine", "-m", "-serial", "-monitor", "-display"];
@@ -177,5 +186,71 @@ fn check_qemu_arg(arg: &str) {
     {
         error_msg!("`{}` should have value", arg);
         process::exit(Errno::ParseMetadata as _);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_device_definitions_before_their_settings() {
+        for set in ["-set", "--set"] {
+            let mut qemu = Qemu {
+                args: format!(
+                    "-device virtio-rng-pci,id=rng0 {set} device.rng0.max-bytes=4096 -m 512M"
+                ),
+                ..Qemu::default()
+            };
+            qemu.apply_qemu_args(&[
+                "-m 1G".into(),
+                "-device virtio-rng-pci,id=rng1".into(),
+                format!("{set} device.rng1.max-bytes=8192"),
+            ]);
+
+            assert_eq!(
+                shlex::split(&qemu.args).unwrap(),
+                [
+                    "-device",
+                    "virtio-rng-pci,id=rng0",
+                    set,
+                    "device.rng0.max-bytes=4096",
+                    "-m",
+                    "1G",
+                    "-device",
+                    "virtio-rng-pci,id=rng1",
+                    set,
+                    "device.rng1.max-bytes=8192",
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_config_files_before_their_settings() {
+        for readconfig in ["-readconfig", "--readconfig"] {
+            let mut qemu = Qemu {
+                args: format!("{readconfig} first.cfg -set device.rng0.max-bytes=4096"),
+                ..Qemu::default()
+            };
+            qemu.apply_qemu_args(&[
+                format!("{readconfig} second.cfg"),
+                "-set device.rng1.max-bytes=8192".into(),
+            ]);
+
+            assert_eq!(
+                shlex::split(&qemu.args).unwrap(),
+                [
+                    readconfig,
+                    "first.cfg",
+                    "-set",
+                    "device.rng0.max-bytes=4096",
+                    readconfig,
+                    "second.cfg",
+                    "-set",
+                    "device.rng1.max-bytes=8192",
+                ]
+            );
+        }
     }
 }

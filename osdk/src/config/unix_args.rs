@@ -2,9 +2,12 @@
 
 //! This module contains utilities for manipulating common Unix command-line arguments.
 
-use std::process;
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    process,
+};
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexSet;
 
 use crate::{error::Errno, error_msg};
 
@@ -42,11 +45,14 @@ pub fn split_to_kv_array(args: &str) -> Vec<String> {
 
 /// Apply key-value pairs to an array of strings.
 ///
-/// The provided arguments will be appended to the array if the key is not already present or if the key is a multi-value key.
-/// Otherwise, the value will be updated.
+/// Preserve argument order. Append new keys and repeatable options.
+/// Replace existing single-value options in place.
+///
+/// Options listed in `multi_value_keys` or repeated in the original `array`
+/// are repeatable in both inputs.
 pub fn apply_kv_array(
     array: &mut Vec<String>,
-    args: &Vec<String>,
+    args: &[String],
     separator: &str,
     multi_value_keys: &[&str],
 ) {
@@ -60,57 +66,29 @@ pub fn apply_kv_array(
 
     debug!("multi value keys: {:?}", multi_value_keys);
 
-    // We use IndexMap to keep key orders
-    let mut key_strings = IndexMap::new();
-    let mut multi_value_key_strings: IndexMap<String, Vec<String>> = IndexMap::new();
-    for item in array.drain(..) {
-        // Each key-value string has two patterns:
-        // 1. Separated by separator: key value / key=value
-        if let Some(key) = get_key(&item, separator) {
-            if multi_value_keys.contains(&key) {
-                if let Some(v) = multi_value_key_strings.get_mut(&key) {
-                    v.push(item);
-                } else {
-                    let v = vec![item];
-                    multi_value_key_strings.insert(key, v);
-                }
+    let mut merged = Vec::with_capacity(array.len() + args.len());
+    let mut positions = HashMap::new();
+    for arg in array.drain(..).chain(args.iter().cloned()) {
+        let key = match get_key(&arg, separator) {
+            Some(key) if multi_value_keys.contains(&key) => {
+                merged.push(arg);
                 continue;
             }
-
-            key_strings.insert(key, item);
-            continue;
-        }
-        // 2. Only key, no value
-        key_strings.insert(item.clone(), item);
-    }
-
-    for arg in args {
-        if let Some(key) = get_key(arg, separator) {
-            if multi_value_keys.contains(&key) {
-                if let Some(v) = multi_value_key_strings.get_mut(&key) {
-                    v.push(arg.to_owned());
-                } else {
-                    let v = vec![arg.to_owned()];
-                    multi_value_key_strings.insert(key, v);
-                }
-                continue;
+            Some(key) => key,
+            None => arg.clone(),
+        };
+        match positions.entry(key) {
+            Entry::Occupied(entry) => merged[*entry.get()] = arg,
+            Entry::Vacant(entry) => {
+                entry.insert(merged.len());
+                merged.push(arg);
             }
-
-            key_strings.insert(key, arg.to_owned());
-            continue;
         }
-
-        key_strings.insert(arg.to_owned(), arg.to_owned());
     }
-
-    *array = key_strings.into_iter().map(|(_, value)| value).collect();
-
-    for (_, mut values) in multi_value_key_strings {
-        array.append(&mut values);
-    }
+    *array = merged;
 }
 
-fn infer_multi_value_keys(array: &Vec<String>, separator: &str) -> IndexSet<String> {
+fn infer_multi_value_keys(array: &[String], separator: &str) -> IndexSet<String> {
     let mut multi_val_keys = IndexSet::new();
 
     let mut occurred_keys = IndexSet::new();
@@ -176,7 +154,7 @@ pub mod test {
         ];
 
         let mut array = qemu_args.iter().map(ToString::to_string).collect();
-        let args = args.iter().map(ToString::to_string).collect();
+        let args = args.iter().map(ToString::to_string).collect::<Vec<_>>();
         apply_kv_array(&mut array, &args, " ", &["-device"]);
 
         let expected: Vec<_> = expected.iter().map(ToString::to_string).collect();
