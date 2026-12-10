@@ -9,7 +9,7 @@ use crate::{
     fs,
     fs::{
         file::{
-            InodeType,
+            FileLike, InodeHandle, InodeType, StatusFlags,
             file_table::{RawFileDesc, get_file_fast},
         },
         utils::DirentVisitor,
@@ -30,10 +30,7 @@ pub(super) fn sys_getdents(
 
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
     let file = get_file_fast!(&mut file_table, raw_fd.try_into()?);
-    let inode_handle = file.as_inode_handle_or_err()?;
-    if inode_handle.path().type_() != InodeType::Dir {
-        return Err(errno!(ENOTDIR));
-    }
+    let inode_handle = directory_handle(&**file)?;
     let user_space = ctx.user_space();
     let writer = user_space.writer(buf_addr, buf_len)?;
     let mut reader = DirentBufferReader::<Dirent>::new(writer); // Use the non-64-bit reader
@@ -56,10 +53,7 @@ pub(super) fn sys_getdents64(
 
     let mut file_table = ctx.thread_local.borrow_file_table_mut();
     let file = get_file_fast!(&mut file_table, raw_fd.try_into()?);
-    let inode_handle = file.as_inode_handle_or_err()?;
-    if inode_handle.path().type_() != InodeType::Dir {
-        return Err(errno!(ENOTDIR));
-    }
+    let inode_handle = directory_handle(&**file)?;
     let user_space = ctx.user_space();
     let writer = user_space.writer(buf_addr, buf_len)?;
     let mut reader = DirentBufferReader::<Dirent64>::new(writer);
@@ -67,6 +61,19 @@ pub(super) fn sys_getdents64(
     let read_len = reader.read_len();
     fs::vfs::notify::on_access(&file);
     Ok(SyscallReturn::Return(read_len as _))
+}
+
+fn directory_handle(file: &dyn FileLike) -> Result<&InodeHandle> {
+    // Linux uses fdget_pos() for getdents, which rejects O_PATH through fdget().
+    // See <https://codebrowser.dev/linux/linux/fs/readdir.c.html#400>
+    // and <https://codebrowser.dev/linux/linux/fs/file.c.html#1202>.
+    if file.status_flags().contains(StatusFlags::O_PATH) {
+        return Err(errno!(EBADF, "the file is opened as a path"));
+    }
+
+    file.downcast_ref::<InodeHandle>()
+        .filter(|handle| handle.path().type_() == InodeType::Dir)
+        .ok_or_else(|| errno!(ENOTDIR, "the file descriptor does not refer to a directory"))
 }
 
 /// The DirentSerializer can decide how to serialize the data.

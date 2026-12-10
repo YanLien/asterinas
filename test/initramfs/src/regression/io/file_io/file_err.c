@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -151,6 +152,49 @@ FN_TEST(ftruncate_large)
 	TEST_SUCC(ftruncate(memfd, 0));
 
 	TEST_SUCC(close(memfd));
+}
+END_TEST()
+
+FN_TEST(getdents_descriptor_errors)
+{
+	const long syscall_numbers[] = {
+#ifdef SYS_getdents
+		SYS_getdents,
+#endif
+		SYS_getdents64,
+	};
+	int event_fd = CHECK(eventfd(0, EFD_CLOEXEC));
+	int path_fd = CHECK(open("/etc/passwd", O_PATH));
+	int path_dir_fd = CHECK(open("/etc", O_PATH | O_DIRECTORY));
+	int dir_fd = CHECK(open("/etc", O_RDONLY | O_DIRECTORY));
+	char buffer[1024];
+
+	for (size_t i = 0;
+	     i < sizeof(syscall_numbers) / sizeof(syscall_numbers[0]); i++) {
+		long syscall_number = syscall_numbers[i];
+		TEST_ERRNO(syscall(syscall_number, event_fd, buffer,
+				   sizeof(buffer)),
+			   ENOTDIR);
+		TEST_ERRNO(syscall(syscall_number, fd, buffer, sizeof(buffer)),
+			   ENOTDIR);
+		TEST_ERRNO(syscall(syscall_number, path_fd, buffer,
+				   sizeof(buffer)),
+			   EBADF);
+		TEST_ERRNO(syscall(syscall_number, path_dir_fd,
+				   (void *)UINTPTR_MAX, sizeof(buffer)),
+			   EBADF);
+		TEST_ERRNO(syscall(syscall_number, -1, buffer, sizeof(buffer)),
+			   EBADF);
+		CHECK(lseek(dir_fd, 0, SEEK_SET));
+		TEST_RES(syscall(syscall_number, dir_fd, buffer,
+				 sizeof(buffer)),
+			 _ret > 0);
+	}
+
+	CHECK(close(dir_fd));
+	CHECK(close(path_dir_fd));
+	CHECK(close(path_fd));
+	CHECK(close(event_fd));
 }
 END_TEST()
 
