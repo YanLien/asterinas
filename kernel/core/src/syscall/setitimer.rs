@@ -40,7 +40,8 @@ pub(super) fn sys_setitimer(
     let expire_time = Duration::try_from(new_itimerval.it_value)?;
 
     let process_timer_manager = ctx.process.timer_manager();
-    let timer = match ItimerType::try_from(itimer_type)? {
+    let itimer_type = ItimerType::try_from(itimer_type)?;
+    let timer = match itimer_type {
         ItimerType::ITIMER_REAL => process_timer_manager.alarm_timer(),
         ItimerType::ITIMER_VIRTUAL => process_timer_manager.virtual_timer(),
         ItimerType::ITIMER_PROF => process_timer_manager.prof_timer(),
@@ -50,6 +51,13 @@ pub(super) fn sys_setitimer(
 
     let (old_interval, remain) = (timer_guard.interval(), timer_guard.remain());
 
+    // Linux clears the interval for a disarmed ITIMER_REAL. CPU timers retain it.
+    // Reference: <https://code.googlesource.com/linux/torvalds/linux/+/dab01c597f6bd40e0efe7da967b8374ca1971b79/kernel/time/itimer.c#248>.
+    let interval = if itimer_type == ItimerType::ITIMER_REAL && expire_time == Duration::ZERO {
+        Duration::ZERO
+    } else {
+        interval
+    };
     timer_guard.set_interval(interval);
     if expire_time == Duration::ZERO {
         // Clear previous timer

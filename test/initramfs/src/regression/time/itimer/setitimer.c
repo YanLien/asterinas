@@ -69,3 +69,38 @@ FN_TEST(periodic_timer_delivery)
 			 timer.it_interval.tv_usec == 0);
 }
 END_TEST()
+
+FN_TEST(disarm_with_nonzero_interval)
+{
+	const int timer_types[] = { ITIMER_REAL, ITIMER_VIRTUAL, ITIMER_PROF };
+	const struct itimerval armed = {
+		.it_value = { .tv_sec = 60 },
+		.it_interval = { .tv_sec = 2 },
+	};
+	const struct itimerval disarmed = { .it_interval = { .tv_sec = 1 } };
+	const struct itimerval cleared = { 0 };
+
+	for (size_t i = 0; i < sizeof(timer_types) / sizeof(timer_types[0]);
+	     i++) {
+		const int which = timer_types[i];
+		const time_t expected_secs =
+			which == ITIMER_REAL ? 0 : disarmed.it_interval.tv_sec;
+		struct itimerval old, state;
+
+		TEST_SUCC(setitimer(which, &armed, NULL));
+		TEST_RES(setitimer(which, &disarmed, &old),
+			 _ret == 0 &&
+				 old.it_interval.tv_sec ==
+					 armed.it_interval.tv_sec &&
+				 old.it_interval.tv_usec == 0 &&
+				 (old.it_value.tv_sec > 0 ||
+				  old.it_value.tv_usec > 0));
+		TEST_RES(getitimer(which, &state),
+			 _ret == 0 && state.it_value.tv_sec == 0 &&
+				 state.it_value.tv_usec == 0 &&
+				 state.it_interval.tv_sec == expected_secs &&
+				 state.it_interval.tv_usec == 0);
+		TEST_SUCC(setitimer(which, &cleared, NULL));
+	}
+}
+END_TEST()
