@@ -7,7 +7,6 @@ use std::{
     fs,
     io::{Read, Result},
     path::{Path, PathBuf},
-    str::FromStr,
 };
 
 use crate::util::get_cargo_metadata;
@@ -193,7 +192,12 @@ fn do_new_base_crate(
     fs::write("src/main.rs", main_rs).unwrap();
 
     // Add dependencies to the Cargo.toml
-    add_manifest_dependency(dep_crate_name, dep_crate_path, link_unit_test_kernel);
+    add_manifest_dependencies(
+        Path::new("Cargo.toml"),
+        dep_crate_name,
+        dep_crate_path,
+        link_unit_test_kernel,
+    );
 
     // Copy the manifest configurations from the target crate to the base crate
     copy_profile_configurations(workspace_root);
@@ -215,13 +219,12 @@ fn do_new_base_crate(
     std::env::set_current_dir(original_dir).unwrap();
 }
 
-fn add_manifest_dependency(
+fn add_manifest_dependencies(
+    manifest_path: &Path,
     crate_name: &str,
     crate_path: impl AsRef<Path>,
     link_unit_test_kernel: bool,
 ) {
-    let manifest_path = "Cargo.toml";
-
     let mut manifest: toml::Table = {
         let content = fs::read_to_string(manifest_path).unwrap();
         toml::from_str(&content).unwrap()
@@ -235,19 +238,24 @@ fn add_manifest_dependency(
         );
     }
 
-    let dependencies = manifest.get_mut("dependencies").unwrap();
+    let dependencies = manifest
+        .get_mut("dependencies")
+        .unwrap()
+        .as_table_mut()
+        .unwrap();
 
     // We disable default features when depending on the target crate, and add
     // all the default features as the default features of the base crate, to
     // allow controls from the users.
     // See `add_feature_entries` for more details.
-    let target_dep = toml::Table::from_str(&format!(
-        "{} = {{ path = \"{}\", default-features = false }}",
-        crate_name,
-        crate_path.as_ref().display()
-    ))
-    .unwrap();
-    dependencies.as_table_mut().unwrap().extend(target_dep);
+    let target_dep = toml::Table::from_iter([
+        (
+            "path".into(),
+            toml::Value::from(crate_path.as_ref().to_str().unwrap()),
+        ),
+        ("default-features".into(), toml::Value::Boolean(false)),
+    ]);
+    dependencies.insert(crate_name.to_owned(), toml::Value::Table(target_dep));
 
     if link_unit_test_kernel {
         add_manifest_dependency_to(
@@ -275,25 +283,17 @@ fn add_manifest_dependency(
     fs::write(manifest_path, content).unwrap();
 }
 
-fn add_manifest_dependency_to(manifest: &mut toml::Value, dep_name: &str, path: PathBuf) {
-    let dep_str = match option_env!("OSDK_LOCAL_DEV") {
+fn add_manifest_dependency_to(dependencies: &mut toml::Table, dep_name: &str, path: PathBuf) {
+    let (key, value) = match option_env!("OSDK_LOCAL_DEV") {
         Some("1") => {
             let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
             let dep_crate_dir = crate_dir.join(path);
-            format!(
-                "{} = {{ path = \"{}\" }}",
-                dep_name,
-                dep_crate_dir.display()
-            )
+            ("path", toml::Value::from(dep_crate_dir.to_str().unwrap()))
         }
-        _ => format!(
-            "{} = {{ version = \"{}\" }}",
-            dep_name,
-            env!("CARGO_PKG_VERSION"),
-        ),
+        _ => ("version", toml::Value::from(env!("CARGO_PKG_VERSION"))),
     };
-    let dep_val = toml::Table::from_str(&dep_str).unwrap();
-    manifest.as_table_mut().unwrap().extend(dep_val);
+    let dependency = toml::Table::from_iter([(key.into(), value)]);
+    dependencies.insert(dep_name.to_owned(), toml::Value::Table(dependency));
 }
 
 fn copy_profile_configurations(workspace_root: impl AsRef<Path>) {
@@ -355,6 +355,23 @@ fn add_feature_entries(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_manifest_retains_quoted_dependency_path() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let manifest_path = temp_dir.path().join("Cargo.toml");
+        fs::write(&manifest_path, "").unwrap();
+        let dependency_path = temp_dir.path().join(r#"project "quoted""#);
+        fs::create_dir(&dependency_path).unwrap();
+
+        add_manifest_dependencies(&manifest_path, "test-crate", &dependency_path, false);
+
+        let content = fs::read_to_string(manifest_path).unwrap();
+        let manifest: toml::Table = toml::from_str(&content).unwrap();
+        let dependency = &manifest["dependencies"]["test-crate"];
+        assert_eq!(dependency["path"].as_str(), dependency_path.to_str());
+        assert_eq!(dependency["default-features"].as_bool(), Some(false));
+    }
 
     #[test]
     fn changed_linker_script_prevents_base_crate_reuse() {

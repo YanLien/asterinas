@@ -89,7 +89,7 @@ pub fn get_target_directory() -> PathBuf {
 pub struct CrateInfo {
     pub name: String,
     pub version: String,
-    pub path: String,
+    pub path: PathBuf,
     /// Whether the crate is a kernel crate.
     ///
     /// If a crate contains the `ostd::main` macro, it is a kernel crate (akin
@@ -115,42 +115,9 @@ pub fn get_current_crates() -> Vec<CrateInfo> {
     // metadata.
 
     let metadata = get_cargo_metadata(None::<&str>, None::<&[&str]>).unwrap();
-    let packages = metadata.get("packages").unwrap().as_array().unwrap();
-
-    let default_members = metadata
-        .get("workspace_default_members")
-        .unwrap()
-        .as_array()
-        .unwrap();
-
-    let mut result = Vec::new();
-
-    for member in default_members {
-        let member_meta = packages
-            .iter()
-            .find(|p| {
-                let Some(p_id) = p.get("id") else {
-                    return false;
-                };
-                p_id == member
-            })
-            .unwrap();
-
-        let is_kernel_crate = package_contains_ostd_main(member_meta);
-
-        let parsed_id = parse_package_id_string(member.as_str().unwrap());
-
-        result.push(CrateInfo {
-            name: parsed_id.name,
-            version: parsed_id.version,
-            path: parsed_id.path,
-            is_kernel_crate,
-        });
-    }
-
-    memoized.insert(current_dir, result.clone());
-
-    result
+    let crates = default_crates_from_metadata(&metadata);
+    memoized.insert(current_dir, crates.clone());
+    crates
 }
 
 /// Get the kernel crate in the current directory.
@@ -188,6 +155,52 @@ pub fn new_command_checked_exists(executable: impl AsRef<Path>) -> Command {
     Command::new(executable)
 }
 
+fn default_crates_from_metadata(metadata: &serde_json::Value) -> Vec<CrateInfo> {
+    let packages = metadata.get("packages").unwrap().as_array().unwrap();
+
+    let default_members = metadata
+        .get("workspace_default_members")
+        .unwrap()
+        .as_array()
+        .unwrap();
+
+    let mut result = Vec::new();
+
+    for member in default_members {
+        let member_meta = packages
+            .iter()
+            .find(|p| {
+                let Some(p_id) = p.get("id") else {
+                    return false;
+                };
+                p_id == member
+            })
+            .unwrap();
+
+        let is_kernel_crate = package_contains_ostd_main(member_meta);
+        let manifest_path = Path::new(member_meta.get("manifest_path").unwrap().as_str().unwrap());
+
+        result.push(CrateInfo {
+            name: member_meta
+                .get("name")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned(),
+            version: member_meta
+                .get("version")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned(),
+            path: manifest_path.parent().unwrap().to_path_buf(),
+            is_kernel_crate,
+        });
+    }
+
+    result
+}
+
 fn package_contains_ostd_main(package: &serde_json::Value) -> bool {
     let src_path = {
         let targets = package.get("targets").unwrap().as_array().unwrap();
@@ -220,59 +233,6 @@ fn file_contains_ostd_main_macro(file: &syn::File) -> bool {
     }
 
     false
-}
-
-struct ParsedID {
-    pub name: String,
-    pub version: String,
-    pub path: String,
-}
-
-fn parse_package_id_string(package_id: &str) -> ParsedID {
-    // Prior to 202403 (Rust 1.77.1), the package id string here is in the form of
-    // "<crate_name> <crate_version> (path+file://<crate_path>)".
-    // After that, it's
-    // "path+file://<crate_path>#<crate_name>@<crate_version>", in which the crate
-    // name might not exist if it is the last component of the path.
-    if package_id.starts_with("path+file://") {
-        // After 1.77.1
-        if package_id.contains('@') {
-            let package_id_segments = package_id.split(['#', '@']).collect::<Vec<&str>>();
-            ParsedID {
-                name: package_id_segments[1].to_string(),
-                version: package_id_segments[2].to_string(),
-                path: package_id_segments[0]
-                    .trim_start_matches("path+file://")
-                    .to_string(),
-            }
-        } else {
-            let package_id_segments = package_id.split(['#']).collect::<Vec<&str>>();
-            let path = package_id_segments[0]
-                .trim_start_matches("path+file://")
-                .to_string();
-            ParsedID {
-                name: PathBuf::from(path.clone())
-                    .file_name()
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .to_string(),
-                version: package_id_segments[1].to_string(),
-                path,
-            }
-        }
-    } else {
-        // Before 1.77.1
-        let default_member = package_id.split(' ').collect::<Vec<&str>>();
-        ParsedID {
-            name: default_member[0].to_string(),
-            version: default_member[1].to_string(),
-            path: default_member[2]
-                .trim_start_matches("(path+file://")
-                .trim_end_matches(')')
-                .to_string(),
-        }
-    }
 }
 
 /// Print source line stack trace if a panic is detected from QEMU log.
@@ -418,4 +378,32 @@ pub fn hard_link_or_copy<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> Resu
     }
     info!("Linking {:?} -> {:?}", from.as_ref(), to.as_ref());
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_crate_retains_its_manifest_directory() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let crate_dir = temp_dir.path().join("project with spaces #测试");
+        let src_dir = crate_dir.join("src");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::write(
+            crate_dir.join("Cargo.toml"),
+            "[package]\nname = \"test-crate\"\nversion = \"1.2.3-alpha.1\"\n\n[workspace]\n",
+        )
+        .unwrap();
+        fs::write(src_dir.join("lib.rs"), "#[ostd::main]\nfn main() {}\n").unwrap();
+
+        let metadata = get_cargo_metadata(Some(&src_dir), None::<&[&str]>).unwrap();
+        let crates = default_crates_from_metadata(&metadata);
+        assert_eq!(crates.len(), 1);
+        let crate_info = &crates[0];
+        assert_eq!(crate_info.name, "test-crate");
+        assert_eq!(crate_info.version, "1.2.3-alpha.1");
+        assert_eq!(crate_info.path, crate_dir.canonicalize().unwrap());
+        assert!(crate_info.is_kernel_crate);
+    }
 }
