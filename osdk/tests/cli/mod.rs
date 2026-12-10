@@ -26,6 +26,49 @@ fn cli_build_help_message() {
 }
 
 #[test]
+fn cli_reports_invalid_manifest_after_utf8_comment() {
+    const PARSE_METADATA_EXIT_CODE: i32 = 5;
+
+    let project = tempfile::tempdir().unwrap();
+    fs::write(
+        project.path().join("Cargo.toml"),
+        r#"[package]
+name = "manifest-test"
+version = "0.1.0"
+
+[lib]
+path = "lib.rs"
+
+[workspace]
+"#,
+    )
+    .unwrap();
+    fs::write(project.path().join("lib.rs"), "").unwrap();
+    // The old diagnostic started its excerpt 20 bytes before the invalid key,
+    // which lands inside one of the comment's three-byte characters.
+    fs::write(
+        project.path().join("OSDK.toml"),
+        format!("# {}\nunknown = true\n", "中".repeat(16)),
+    )
+    .unwrap();
+
+    let output = cargo_osdk(["build"])
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert_eq!(
+        output.status.code(),
+        Some(PARSE_METADATA_EXIT_CODE),
+        "{stderr}"
+    );
+    assert!(stderr.contains("OSDK.toml"), "{stderr}");
+    assert!(stderr.contains("line 2"), "{stderr}");
+    assert!(stderr.contains("unknown field `unknown`"), "{stderr}");
+}
+
+#[test]
 fn cli_run_help_message() {
     let output = cargo_osdk(["run", "-h"]).output().unwrap();
     assert_success(&output);

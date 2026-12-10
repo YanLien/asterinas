@@ -120,16 +120,7 @@ fn deserialize_toml_manifest(path: impl AsRef<Path>) -> Option<TomlManifest> {
     });
     // Parse the TOML content
     let mut manifest: TomlManifest = toml::from_str(&contents).unwrap_or_else(|err| {
-        let span = err.span().unwrap();
-        let wider_span =
-            (span.start as isize - 20).max(0) as usize..(span.end + 20).min(contents.len());
-        error_msg!(
-            "Cannot parse TOML file, {}. {}:{:?}:\n {}",
-            err.message(),
-            path.as_ref().to_string_lossy(),
-            span,
-            &contents[wider_span],
-        );
+        error_msg!("Cannot parse TOML file {}\n{err}", path.as_ref().display());
         process::exit(Errno::ParseMetadata as _);
     });
 
