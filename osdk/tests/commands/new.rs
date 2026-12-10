@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use std::{
-    fs::remove_dir_all,
+    fs::{self, remove_dir_all},
     path::{Path, PathBuf},
 };
 
@@ -9,6 +9,39 @@ use crate::util::*;
 
 const KERNEL_NAME: &str = "myos";
 const LIB_NAME: &str = "my_module";
+
+#[test]
+fn preserves_existing_workspace_manifest() {
+    let workspace = tempfile::tempdir().unwrap();
+    let manifest_path = workspace.path().join("Cargo.toml");
+    let original_manifest = format!(
+        r#"# Keep this comment with the workspace configuration.
+[workspace]
+resolver = "3"
+members = ["{KERNEL_NAME}"]
+exclude = ["vendor"]
+"#
+    );
+    fs::write(&manifest_path, &original_manifest).unwrap();
+
+    let output = cargo_osdk(["new", "--kernel", KERNEL_NAME])
+        .current_dir(workspace.path())
+        .output()
+        .unwrap();
+
+    assert_success(&output);
+    assert!(
+        workspace
+            .path()
+            .join(KERNEL_NAME)
+            .join("src/lib.rs")
+            .is_file()
+    );
+    assert_eq!(
+        fs::read_to_string(manifest_path).unwrap(),
+        original_manifest
+    );
+}
 
 #[test]
 fn create_kernel_in_workspace() {

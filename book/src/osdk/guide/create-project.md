@@ -86,13 +86,6 @@ git = "https://github.com/asterinas/asterinas"
 branch = "main"
 ```
 
-OSDK will also exclude the directory
-which is used to generate temporary files.
-```toml
-[workspace]
-exclude = ["target/osdk/base"]
-```
-
 ### `OSDK.toml`
 
 The `OSDK.toml` file is a manifest
