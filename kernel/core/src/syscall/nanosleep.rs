@@ -57,6 +57,27 @@ fn do_clock_nanosleep(
     remain_timespec_addr: Vaddr,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
+    // Linux rejects fixed clocks without sleep support before reading the requested duration.
+    // See <https://codebrowser.dev/linux/linux/kernel/time/posix-timers.c.html#1375>.
+    // Keep the request-first error ordering for all IDs outside the fixed clock table, including
+    // encoded clocks and unrecognized positive IDs.
+    let timer_manager = match ClockId::try_from(clockid) {
+        Ok(ClockId::CLOCK_BOOTTIME) => Ok(BootTimeClock::timer_manager()),
+        Ok(ClockId::CLOCK_MONOTONIC) => Ok(MonotonicClock::timer_manager()),
+        Ok(ClockId::CLOCK_REALTIME) => Ok(RealTimeClock::timer_manager()),
+        // FIXME: We should better not expose this profiling timer manager.
+        Ok(ClockId::CLOCK_PROCESS_CPUTIME_ID) => {
+            Ok(ctx.process.timer_manager().prof_timer().timer_manager())
+        }
+        Ok(
+            ClockId::CLOCK_THREAD_CPUTIME_ID
+            | ClockId::CLOCK_MONOTONIC_RAW
+            | ClockId::CLOCK_REALTIME_COARSE
+            | ClockId::CLOCK_MONOTONIC_COARSE,
+        ) => return Err(errno!(EOPNOTSUPP, "unsupported clock ID")),
+        Err(error) => Err(error),
+    };
+
     let request_time = {
         let timespec = ctx
             .user_space()
@@ -69,33 +90,12 @@ fn do_clock_nanosleep(
         clockid, is_abs_time, request_time, remain_timespec_addr
     );
 
-    let timer_manager = {
-        let clock_id = ClockId::try_from(clockid)?;
-        match clock_id {
-            ClockId::CLOCK_BOOTTIME => BootTimeClock::timer_manager(),
-            ClockId::CLOCK_MONOTONIC => MonotonicClock::timer_manager(),
-            ClockId::CLOCK_REALTIME => RealTimeClock::timer_manager(),
-            // FIXME: We should better not expose this profiling timer manager.
-            ClockId::CLOCK_PROCESS_CPUTIME_ID => {
-                ctx.process.timer_manager().prof_timer().timer_manager()
-            }
-            // Linux returns `EOPNOTSUPP` for `CLOCK_THREAD_CPUTIME_ID`,
-            // `CLOCK_MONOTONIC_RAW`, and the low-resolution coarse clocks.
-            ClockId::CLOCK_THREAD_CPUTIME_ID
-            | ClockId::CLOCK_MONOTONIC_RAW
-            | ClockId::CLOCK_REALTIME_COARSE
-            | ClockId::CLOCK_MONOTONIC_COARSE => {
-                return Err(errno!(EOPNOTSUPP, "unsupported clock ID"));
-            }
-        }
-    };
-
     let timeout = if is_abs_time {
         Timeout::When(request_time)
     } else {
         Timeout::After(request_time)
     };
-    let mut managed_timeout = ManagedTimeout::new_with_manager(timeout, timer_manager);
+    let mut managed_timeout = ManagedTimeout::new_with_manager(timeout, timer_manager?);
     managed_timeout.freeze();
 
     let waiter = Waiter::new_pair().0;
