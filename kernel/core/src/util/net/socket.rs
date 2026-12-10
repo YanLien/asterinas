@@ -66,7 +66,22 @@ pub(crate) enum SockType {
     SOCK_PACKET = 10,
 }
 
-pub(crate) const SOCK_TYPE_MASK: i32 = 0xf;
+const SOCK_TYPE_MASK: i32 = 0xf;
+
+impl SockType {
+    /// Parses the shared `type` argument of `socket` and `socketpair`.
+    #[track_caller]
+    pub(crate) fn parse_type_arg(type_arg: i32) -> Result<(Self, SockFlags)> {
+        // Linux rejects unknown flags before looking up the socket family.
+        // References: <https://github.com/torvalds/linux/blob/2a565258b3f4bbdc7a3c09cd02082cb286a7bffc/net/socket.c#L1636>
+        // and <https://github.com/torvalds/linux/blob/2a565258b3f4bbdc7a3c09cd02082cb286a7bffc/net/socket.c#L1720>.
+        let Some(flags) = SockFlags::from_bits(type_arg & !SOCK_TYPE_MASK) else {
+            return Err(errno!(EINVAL, "invalid socket creation flags"));
+        };
+        let socket_type = Self::try_from(type_arg & SOCK_TYPE_MASK)?;
+        Ok((socket_type, flags))
+    }
+}
 
 bitflags! {
     #[derive(Clone, Copy, Debug)]

@@ -10,7 +10,7 @@ use crate::{
     },
     net::socket::unix::{UnixDatagramSocket, UnixStreamSocket},
     prelude::*,
-    util::net::{CSocketAddrFamily, Protocol, SOCK_TYPE_MASK, SockFlags, SockType},
+    util::net::{CSocketAddrFamily, Protocol, SockFlags, SockType},
 };
 
 pub(super) fn sys_socketpair(
@@ -20,9 +20,8 @@ pub(super) fn sys_socketpair(
     sv: Vaddr,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
+    let (sock_type, sock_flags) = SockType::parse_type_arg(type_)?;
     let domain = CSocketAddrFamily::try_from(domain)?;
-    let sock_type = SockType::try_from(type_ & SOCK_TYPE_MASK)?;
-    let sock_flags = SockFlags::from_bits_truncate(type_ & !SOCK_TYPE_MASK);
     let protocol = Protocol::try_from(protocol)?;
     debug!(
         "domain = {:?}, sock_type = {:?}, sock_flags = {:?}, protocol = {:?}",
