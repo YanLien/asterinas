@@ -13,15 +13,17 @@ use inferno::flamegraph;
 use crate::{
     cli::{ProfileArgs, ProfileFormat},
     commands::util::bin_file_name,
+    error::Errno,
+    error_msg,
     util::{get_kernel_crate, get_target_directory, new_command_checked_exists},
 };
 use regex::Regex;
 use std::{
     collections::HashMap,
     fs::File,
-    io::{BufRead, Write},
+    io::{self, BufRead, Write},
     path::PathBuf,
-    process::Stdio,
+    process::{self, Stdio},
     thread, time,
 };
 
@@ -76,7 +78,7 @@ fn do_collect_stack_traces(args: &ProfileArgs) {
             "-ex",
             "t a a bt -frame-arguments presence -frame-info short-location",
             "-ex",
-            concat!("echo ", profile_round_delimiter!(), "\n"),
+            concat!("echo \\n", profile_round_delimiter!(), "\\n"),
             "-ex",
             "continue",
         ];
@@ -101,23 +103,31 @@ fn do_collect_stack_traces(args: &ProfileArgs) {
 
     let gdb_stdout = gdb_process.stdout.take().unwrap();
     let mut gdb_stdout_reader = std::io::BufReader::new(gdb_stdout);
-    let mut gdb_stdout_buf = String::new();
     let mut gdb_output = String::new();
     use indicatif::{ProgressIterator, ProgressStyle};
     let style = ProgressStyle::default_bar().progress_chars("#>-");
-    for _ in (0..*samples).progress_with_style(style) {
-        loop {
-            gdb_stdout_buf.clear();
-            let _ = gdb_stdout_reader.read_line(&mut gdb_stdout_buf);
-            gdb_output.push_str(&gdb_stdout_buf);
-            if gdb_stdout_buf.contains(profile_round_delimiter!()) {
-                break;
+    for sample in (0..*samples).progress_with_style(style) {
+        if let Err(err) = read_profile_sample(&mut gdb_stdout_reader, &mut gdb_output) {
+            error_msg!(
+                "failed to collect profile sample {} of {samples}: {err}",
+                sample + 1
+            );
+            match gdb_process.kill() {
+                Ok(()) => {
+                    if let Err(err) = gdb_process.wait() {
+                        error_msg!("failed to reap GDB: {err}");
+                    }
+                }
+                Err(err) if !matches!(gdb_process.try_wait(), Ok(Some(_))) => {
+                    error_msg!("failed to terminate GDB: {err}");
+                }
+                Err(_) => {}
             }
+            process::exit(Errno::ExecuteCommand as _);
         }
         for line in gdb_output.lines() {
             profile_buffer.append_raw_line(line);
         }
-        gdb_output.clear();
         thread::sleep(time::Duration::from_secs_f64(*interval));
         let _ = new_command_checked_exists("kill")
             .args(["-INT", &format!("{}", gdb_process.id())])
@@ -136,6 +146,22 @@ fn do_collect_stack_traces(args: &ProfileArgs) {
     profile_buffer
         .cur_profile
         .serialize_to(out_args.format(), out_args.cpu_mask, out_file);
+}
+
+fn read_profile_sample(reader: &mut impl BufRead, output: &mut String) -> io::Result<()> {
+    output.clear();
+    loop {
+        let line_start = output.len();
+        if reader.read_line(output)? == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "GDB closed its output before completing the sample",
+            ));
+        }
+        if output[line_start..].trim_end_matches(['\r', '\n']) == profile_round_delimiter!() {
+            return Ok(());
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -317,6 +343,28 @@ impl ProfileBuffer {
 
         result
     }
+}
+
+#[cfg(test)]
+#[test]
+fn profile_sample_requires_a_delimiter() {
+    let mut reader = concat!(
+        "complete sample\n",
+        profile_round_delimiter!(),
+        "\nincomplete sample at ",
+        profile_round_delimiter!(),
+        ".rs\n",
+    )
+    .as_bytes();
+    let mut output = String::new();
+
+    read_profile_sample(&mut reader, &mut output).unwrap();
+    assert_eq!(
+        output,
+        concat!("complete sample\n", profile_round_delimiter!(), "\n"),
+    );
+    let error = read_profile_sample(&mut reader, &mut output).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
 }
 
 #[cfg(test)]
