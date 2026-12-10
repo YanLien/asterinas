@@ -88,20 +88,10 @@ impl Scheme {
         // here is a special treatment.
         if let Some(qemu) = &mut self.qemu {
             if let Some(from_qemu) = &from.qemu {
-                if qemu.args.is_none() {
-                    qemu.args.clone_from(&from_qemu.args);
+                if qemu.args.is_none() || qemu.path.is_none() {
                     self.work_dir.clone_from(&from.work_dir);
                 }
-                if qemu.path.is_none() {
-                    qemu.path.clone_from(&from_qemu.path);
-                    self.work_dir.clone_from(&from.work_dir);
-                }
-                if qemu.log_file.is_none() {
-                    qemu.log_file.clone_from(&from_qemu.log_file);
-                }
-                if qemu.with_daemons.is_none() {
-                    qemu.with_daemons.clone_from(&from_qemu.with_daemons);
-                }
+                qemu.inherit_common_options(from_qemu);
             }
         } else {
             self.qemu.clone_from(&from.qemu);

@@ -55,33 +55,22 @@ impl TomlManifest {
         // Search for OSDK.toml in the current directory first.
         let current_manifest_path = PathBuf::from("OSDK.toml").canonicalize();
         let current_manifest = match &current_manifest_path {
-            Ok(path) => deserialize_toml_manifest(path),
+            Ok(path) => load_manifest_from_path(path),
             Err(_) => {
                 // If not found, search in the workspace root.
                 if let Ok(workspace_manifest_path) = workspace_root.join("OSDK.toml").canonicalize()
                 {
-                    deserialize_toml_manifest(workspace_manifest_path)
+                    load_manifest_from_path(workspace_manifest_path)
                 } else {
                     None
                 }
             }
         };
 
-        let Some(mut current_manifest) = current_manifest else {
+        let Some(current_manifest) = current_manifest else {
             error_msg!("Cannot find `OSDK.toml` in the current directory or the workspace root");
             process::exit(Errno::GetMetadata as _);
         };
-
-        // Running and testing configs should inherit from the global configs.
-        current_manifest
-            .default_scheme
-            .run_and_test_inherit_from_global();
-
-        // All the schemes should inherit from the default scheme.
-        for scheme in current_manifest.map.values_mut() {
-            scheme.run_and_test_inherit_from_global();
-            scheme.inherit(&current_manifest.default_scheme);
-        }
 
         current_manifest
     }
@@ -105,7 +94,7 @@ impl TomlManifest {
     }
 }
 
-fn deserialize_toml_manifest(path: impl AsRef<Path>) -> Option<TomlManifest> {
+pub(super) fn load_manifest_from_path(path: impl AsRef<Path>) -> Option<TomlManifest> {
     if !path.as_ref().exists() || !path.as_ref().is_file() {
         return None;
     }
@@ -136,8 +125,11 @@ fn deserialize_toml_manifest(path: impl AsRef<Path>) -> Option<TomlManifest> {
     // Preprocess the parsed manifest
     let cwd = path.as_ref().parent().unwrap();
     manifest.default_scheme.work_dir = Some(cwd.to_path_buf());
+    manifest.default_scheme.run_and_test_inherit_from_global();
     for scheme in manifest.map.values_mut() {
         scheme.work_dir = Some(cwd.to_path_buf());
+        scheme.run_and_test_inherit_from_global();
+        scheme.inherit(&manifest.default_scheme);
     }
 
     Some(manifest)

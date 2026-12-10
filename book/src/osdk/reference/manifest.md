@@ -51,6 +51,7 @@ path = "path/to/it"                         # <18>
 args = "-machine q35 -m 2G"                 # <19>
 log_file = "qemu.log"                       # <20>
 with_daemons = [{ path = "path/to/daemon", args = [] }] # <21>
+bootdev_append_options = ",index=2,media=cdrom"       # <25>
 
 # Special options for run subcommand
 [run]                                       # <22>
@@ -251,6 +252,17 @@ can include any POSIX shell compliant separators.
     A customized scheme has the same fields as the default scheme.
     By default, a customized scheme will inherit all options from the default scheme,
     unless overridden by new options.
+
+25. Additional QEMU options for the boot drive.
+
+    Optional. Start the value with a comma.
+    OSDK supplies the `file` and `format` options.
+    This setting applies to the `grub-rescue-iso` and `grub-qcow2` boot methods.
+    Named schemes and actions inherit the setting when they omit it.
+    A configured value replaces the entire default suffix.
+    The default is `",index=2,media=cdrom"` for `grub-rescue-iso`
+    and `",if=virtio"` for `grub-qcow2`.
+    Include any default options you still need in the configured value.
 
 ### Example
 

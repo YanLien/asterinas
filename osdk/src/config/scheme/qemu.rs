@@ -106,14 +106,23 @@ impl Qemu {
 
 impl QemuScheme {
     pub fn inherit(&mut self, from: &Self) {
+        self.inherit_common_options(from);
+        if self.with_monitor.is_none() {
+            self.with_monitor.clone_from(&from.with_monitor);
+        }
+    }
+
+    // Both action and named-scheme merges use these defaults. Actions also inherit with_monitor.
+    pub(super) fn inherit_common_options(&mut self, from: &Self) {
         if self.args.is_none() {
             self.args.clone_from(&from.args);
         }
+        if self.bootdev_append_options.is_none() {
+            self.bootdev_append_options
+                .clone_from(&from.bootdev_append_options);
+        }
         if self.path.is_none() {
             self.path.clone_from(&from.path);
-        }
-        if self.with_monitor.is_none() {
-            self.with_monitor.clone_from(&from.with_monitor);
         }
         if self.log_file.is_none() {
             self.log_file.clone_from(&from.log_file);

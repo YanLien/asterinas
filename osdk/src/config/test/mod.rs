@@ -2,6 +2,8 @@
 
 use std::fs::{self, File};
 
+use clap::{Args, FromArgMatches};
+
 use super::*;
 
 #[test]
@@ -73,6 +75,68 @@ fn conditional_manifest() {
     );
 
     fs::remove_file(tmp_file).unwrap();
+}
+
+#[test]
+fn inherit_qemu_boot_drive_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("OSDK.toml");
+    fs::write(
+        &path,
+        r#"
+        [qemu]
+        bootdev_append_options = ",if=virtio,index=2"
+
+        [run.qemu]
+        bootdev_append_options = ",if=virtio,index=3"
+
+        [scheme.custom.qemu]
+        args = "-m 4G"
+
+        [scheme.custom.run.qemu]
+        args = "-m 2G"
+
+        [scheme.custom.test.qemu]
+        bootdev_append_options = ",if=scsi,index=4"
+
+        [scheme.custom_drive.qemu]
+        bootdev_append_options = ",if=virtio,index=5"
+
+        [scheme.custom_drive.run.qemu]
+        args = "-m 2G"
+        "#,
+    )
+    .unwrap();
+
+    let manifest = manifest::load_manifest_from_path(path).unwrap();
+    let custom_scheme = manifest.get_scheme(Some("custom"));
+    let args = CommonArgs::augment_args(clap::Command::new("osdk"));
+    let args = CommonArgs::from_arg_matches(&args.get_matches_from(["osdk"])).unwrap();
+    let config = Config::new(custom_scheme, &args);
+
+    assert_eq!(
+        custom_scheme
+            .qemu
+            .as_ref()
+            .unwrap()
+            .bootdev_append_options
+            .as_deref(),
+        Some(",if=virtio,index=2")
+    );
+    assert_eq!(
+        config.run.qemu.bootdev_append_options.as_deref(),
+        Some(",if=virtio,index=3")
+    );
+    assert_eq!(
+        config.test.qemu.bootdev_append_options.as_deref(),
+        Some(",if=scsi,index=4")
+    );
+
+    let config = Config::new(manifest.get_scheme(Some("custom_drive")), &args);
+    assert_eq!(
+        config.run.qemu.bootdev_append_options.as_deref(),
+        Some(",if=virtio,index=5")
+    );
 }
 
 #[test]
