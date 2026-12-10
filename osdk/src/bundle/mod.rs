@@ -29,7 +29,7 @@ use crate::{
     daemon::{DaemonSupervisor, SignalGuard},
     error::Errno,
     error_msg,
-    util::{DirGuard, new_command_checked_exists},
+    util::new_command_checked_exists,
 };
 
 /// Timeout for monitor reads; this is intentionally longer than the daemon
@@ -132,31 +132,21 @@ impl Bundle {
     // Load the bundle from the file system. If the bundle does not exist or have inconsistencies,
     // it will return `None`.
     pub fn load(path: impl AsRef<Path>) -> Option<Self> {
-        let manifest_file_path = path.as_ref().join("bundle.toml");
+        let path = path.as_ref();
+        let manifest_file_path = path.join("bundle.toml");
         let manifest_file_content = std::fs::read_to_string(manifest_file_path).ok()?;
         let manifest: BundleManifest = toml::from_str(&manifest_file_content).ok()?;
 
-        let _dir_guard = DirGuard::change_dir(&path);
-
-        if let Some(aster_bin) = &manifest.aster_bin
-            && !aster_bin.validate()
-        {
-            return None;
-        }
-        if let Some(vm_image) = &manifest.vm_image
-            && !vm_image.validate()
-        {
-            return None;
-        }
-        if let Some(initramfs) = &manifest.initramfs
-            && !initramfs.validate()
+        if !manifest.aster_bin.as_ref()?.validate(path)
+            || !validate_optional_artifact(path, manifest.vm_image.as_ref())
+            || !validate_optional_artifact(path, manifest.initramfs.as_ref())
         {
             return None;
         }
 
         Some(Self {
             manifest,
-            path: path.as_ref().to_path_buf(),
+            path: path.to_path_buf(),
         })
     }
 
@@ -521,6 +511,10 @@ impl Bundle {
     }
 }
 
+fn validate_optional_artifact(base: &Path, artifact: Option<&impl BundleFile>) -> bool {
+    artifact.is_none_or(|artifact| artifact.validate(base))
+}
+
 /// Connects to the QEMU monitor socket at `socket_path`.
 ///
 /// QEMU creates the socket while it starts up, so this function keeps
@@ -552,4 +546,73 @@ fn connect_to_qemu_monitor(
         socket_path.display()
     );
     Err(Errno::ExecuteCommand)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    use super::*;
+    use crate::{
+        bundle::{bin::AsterElfMeta, vm_image::AsterGrubIsoImageMeta},
+        config::scheme::ActionScheme,
+    };
+
+    #[test]
+    fn cached_bundle_load_rejects_missing_artifacts() {
+        let temp = tempfile::tempdir().unwrap();
+        let bundle_path = temp.path().join("bundle");
+        let initramfs_path = temp.path().join("initramfs.cpio");
+        let kernel_path = temp.path().join("kernel");
+        let image_path = temp.path().join("boot.iso");
+        for path in [&initramfs_path, &kernel_path, &image_path] {
+            fs::write(path, "fixture").unwrap();
+        }
+        let mut config = Config {
+            work_dir: temp.path().to_path_buf(),
+            target_arch: Arch::X86_64,
+            build: Default::default(),
+            run: ActionScheme::default().finalize(Arch::X86_64),
+            test: ActionScheme::default().finalize(Arch::X86_64),
+        };
+        config.run.boot.method = BootMethod::GrubRescueIso;
+        config.run.boot.initramfs = Some(initramfs_path);
+        let mut bundle = Bundle::new(&bundle_path, &config, ActionChoice::Run);
+        bundle.consume_vm_image(AsterVmImage::new(
+            image_path,
+            AsterVmImageType::GrubIso(AsterGrubIsoImageMeta {
+                grub_version: "2.12".to_owned(),
+            }),
+            "0.1.0".to_owned(),
+        ));
+        assert!(Bundle::load(&bundle_path).is_none(), "no kernel recorded");
+
+        bundle.consume_aster_bin(AsterBin::new(
+            kernel_path,
+            Arch::X86_64,
+            AsterBinType::Elf(AsterElfMeta {
+                has_linux_header: false,
+                has_pvh_header: false,
+                has_multiboot_header: true,
+                has_multiboot2_header: false,
+            }),
+            "0.1.0".to_owned(),
+            false,
+        ));
+        assert!(Bundle::load(&bundle_path).is_some());
+
+        for name in ["kernel", "boot.iso", "initramfs.cpio"] {
+            let path = bundle_path.join(name);
+            let moved = temp.path().join("moved");
+            fs::rename(&path, &moved).unwrap();
+            assert!(Bundle::load(&bundle_path).is_none(), "{name} is missing");
+            fs::rename(moved, path).unwrap();
+        }
+
+        let image = bundle_path.join("boot.iso");
+        fs::set_permissions(&image, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(image).is_err() {
+            assert!(Bundle::load(&bundle_path).is_none(), "image is unreadable");
+        }
+    }
 }

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use std::{
+    fs::File,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::SystemTime,
 };
+
+use rustix::fs::{Mode, OFlags, open};
 
 use crate::util::hard_link_or_copy;
 
@@ -24,8 +27,21 @@ pub trait BundleFile {
         self.path().metadata().unwrap().size()
     }
 
-    fn validate(&self) -> bool {
-        self.size() == &self.get_size() && self.modified_time() >= &self.get_modified_time()
+    fn validate(&self, base: &Path) -> bool {
+        // An unexpected FIFO at an artifact path must not block validation.
+        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let Ok(artifact) = open(base.join(self.path()), flags, Mode::empty()) else {
+            return false;
+        };
+        let Ok(metadata) = File::from(artifact).metadata() else {
+            return false;
+        };
+
+        metadata.is_file()
+            && *self.size() == metadata.len()
+            && metadata
+                .modified()
+                .is_ok_and(|time| time <= *self.modified_time())
     }
 }
 
