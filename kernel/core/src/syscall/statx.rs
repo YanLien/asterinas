@@ -25,7 +25,14 @@ pub(super) fn sys_statx(
     ctx: &Context,
 ) -> Result<SyscallReturn> {
     let user_space = ctx.user_space();
-    let filename = user_space.read_cstring(filename_ptr, MAX_FILENAME_LEN)?;
+    // Linux accepts NULL as an empty pathname when AT_EMPTY_PATH is set.
+    // See <https://man7.org/linux/man-pages/man2/statx.2.html>.
+    let filename = if filename_ptr == 0 && flags & StatxFlags::AT_EMPTY_PATH.bits() != 0 {
+        None
+    } else {
+        Some(user_space.read_cstring(filename_ptr, MAX_FILENAME_LEN)?)
+    };
+    let filename = filename.as_deref().unwrap_or(c"");
     let flags =
         StatxFlags::from_bits(flags).ok_or_else(|| errno!(EINVAL, "invalid statx flags"))?;
     let mask = StatxMask::from_bits_truncate(mask);

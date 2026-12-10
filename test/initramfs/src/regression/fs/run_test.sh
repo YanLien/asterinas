@@ -180,6 +180,7 @@ TEST_TMPDIR=/ext2 ./name_max/name_max
 ./rename/same_inode
 
 ./statx/btime
+./statx/null_path
 
 ./symlink/symlink
 

@@ -124,6 +124,10 @@ Supported functionality in SCML:
 {{#include statx.scml}}
 ```
 
+When `AT_EMPTY_PATH` is set, an empty string or `NULL` as the pathname
+selects the file referred to by `dirfd`, which can refer to any file type.
+With `AT_FDCWD`, it selects the current working directory.
+
 Silently-ignored flags:
 * `AT_NO_AUTOMOUNT`
 * `AT_STATX_FORCE_SYNC`
