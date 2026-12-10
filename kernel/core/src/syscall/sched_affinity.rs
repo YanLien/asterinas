@@ -3,7 +3,7 @@
 use core::{cmp, sync::atomic::Ordering};
 
 use ostd::{
-    cpu::{CpuId, CpuSet, num_cpus},
+    cpu::{self, CpuId, CpuSet},
     mm::VmIo,
     util::id_set::Id,
 };
@@ -18,10 +18,20 @@ use crate::{
 
 pub(super) fn sys_sched_getaffinity(
     tid: Tid,
-    cpuset_size: usize,
+    cpuset_size_bytes: u32,
     cpu_set_ptr: Vaddr,
     ctx: &Context,
 ) -> Result<SyscallReturn> {
+    // Linux checks the mask length before looking up the thread.
+    // See <https://codebrowser.dev/linux/linux/kernel/sched/syscalls.c.html#1271>.
+    // The byte-to-bit conversion wraps at the width of Linux's unsigned int argument.
+    let cpuset_size_bits = cpuset_size_bytes.wrapping_mul(u8::BITS) as usize;
+    if cpuset_size_bits < cpu::num_cpus()
+        || !(cpuset_size_bytes as usize).is_multiple_of(SIZE_OF_PART)
+    {
+        return Err(errno!(EINVAL, "invalid cpuset size"));
+    }
+
     let cpu_set = match tid {
         0 => ctx.thread.atomic_cpu_affinity().load(Ordering::Relaxed),
         _ => match pid_table::pid_table_mut().get_thread(tid) {
@@ -30,7 +40,7 @@ pub(super) fn sys_sched_getaffinity(
         },
     };
 
-    let bytes_written = write_cpu_set_to(ctx.user_space(), &cpu_set, cpuset_size, cpu_set_ptr)?;
+    let bytes_written = write_cpu_set_to(ctx.user_space(), &cpu_set, cpu_set_ptr)?;
 
     Ok(SyscallReturn::Return(bytes_written as isize))
 }
@@ -95,7 +105,7 @@ fn read_cpu_set_from(
         return Err(errno!(EINVAL, "invalid cpuset size"));
     }
 
-    let num_cpus = num_cpus();
+    let num_cpus = cpu::num_cpus();
 
     let mut ret_set = CpuSet::new_empty();
 
@@ -120,40 +130,29 @@ fn read_cpu_set_from(
     Ok(ret_set)
 }
 
-// Returns the number of bytes written.
 fn write_cpu_set_to(
     user_space: CurrentUserSpace,
     cpu_set: &CpuSet,
-    cpuset_size: usize,
     cpu_set_ptr: Vaddr,
 ) -> Result<usize> {
-    if cpuset_size == 0 {
-        return Err(errno!(EINVAL, "invalid cpuset size"));
-    }
-
-    let num_cpus = num_cpus();
-
-    let nr_parts_to_write = cmp::min(cpuset_size / SIZE_OF_PART, num_cpus.div_ceil(CPUS_IN_PART));
+    let nr_parts = cpu::num_cpus().div_ceil(CPUS_IN_PART);
     let mut user_part: Part = 0;
     let mut part_idx = 0;
     for cpu_id in cpu_set.iter() {
         let id = cpu_id.as_usize();
-        while part_idx < cmp::min(id / CPUS_IN_PART, nr_parts_to_write) {
+        while part_idx < id / CPUS_IN_PART {
             user_space.write_val(cpu_set_ptr + part_idx * SIZE_OF_PART, &user_part)?;
             user_part = 0;
             part_idx += 1;
         }
-        if part_idx >= nr_parts_to_write {
-            break;
-        }
         user_part |= 1 << (id % CPUS_IN_PART);
     }
 
-    while part_idx < nr_parts_to_write {
+    while part_idx < nr_parts {
         user_space.write_val(cpu_set_ptr + part_idx * SIZE_OF_PART, &user_part)?;
         user_part = 0;
         part_idx += 1;
     }
 
-    Ok(nr_parts_to_write * SIZE_OF_PART)
+    Ok(nr_parts * SIZE_OF_PART)
 }
