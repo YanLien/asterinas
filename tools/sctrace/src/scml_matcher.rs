@@ -66,6 +66,7 @@ impl<'a> Matcher<'a> {
             PatternArg::Flags(pattern_flags) => match syscall_arg {
                 // Special case: integer zero matches any flag pattern
                 SyscallArg::Integer(value) if *value == "0" => true,
+                SyscallArg::Integer(_) => Self::matches_flag(ctx, syscall_arg, pattern_flags),
                 // Validate that all syscall flags are present in pattern
                 SyscallArg::Flags(syscall_flags) => {
                     Self::matches_flags(ctx, syscall_flags, pattern_flags)
@@ -150,26 +151,22 @@ impl<'a> Matcher<'a> {
             .all(|syscall_flag| Self::matches_flag(ctx, syscall_flag, pattern_flags))
     }
 
-    /// Matches a single syscall flag against a pattern flag set.
+    /// Matches a single syscall flag or integer against a pattern flag set.
     fn matches_flag(
         ctx: &ParserCtx,
         syscall_flag: &SyscallArg,
         pattern_flags: &PatternFlagSet,
     ) -> bool {
-        match syscall_flag {
-            SyscallArg::Flag(_) => (),
-            _ => {
-                panic!("Syscall flag must be of type Flag for flag matching");
-            }
-        };
-
         let mut found_match = false;
 
         for pattern_flag in pattern_flags.flags() {
             match (syscall_flag, pattern_flag) {
-                // Named flag matching - exact name comparison
-                (SyscallArg::Flag(syscall_name), PatternArg::Flag(pattern_name)) => {
-                    if syscall_name == pattern_name {
+                // Compare named flags and digit strings as they appear in the trace.
+                (
+                    SyscallArg::Flag(syscall_value) | SyscallArg::Integer(syscall_value),
+                    PatternArg::Flag(pattern_value),
+                ) => {
+                    if syscall_value == pattern_value {
                         found_match = true;
                         break;
                     }

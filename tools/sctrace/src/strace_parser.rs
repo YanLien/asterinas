@@ -269,9 +269,7 @@ impl Syscall<'_> {
             Self::parse_array,
             Self::parse_quoted_string,
             Self::parse_mask,
-            Self::parse_hex,
-            Self::parse_number,
-            Self::parse_flags,
+            Self::parse_flags_or_integer,
         ))(input)?;
 
         // Skip comment
@@ -413,11 +411,16 @@ impl Syscall<'_> {
         )(input)
     }
 
-    fn parse_flags(input: &str) -> IResult<&str, SyscallArg<'_>> {
-        // Flags can be separated by `|` or ` or `
+    fn parse_flags_or_integer(input: &str) -> IResult<&str, SyscallArg<'_>> {
+        if let Ok((rest, integer)) = alt((Self::parse_hex, Self::parse_number))(input)
+            && Self::parse_flag_separator(rest).is_err()
+        {
+            return Ok((rest, integer));
+        }
+
         map(
             separated_list1(
-                alt((tag(" or "), tag("|"))),
+                Self::parse_flag_separator,
                 alt((
                     Self::parse_hex,
                     Self::parse_number,
@@ -426,6 +429,10 @@ impl Syscall<'_> {
             ),
             |flags| SyscallArg::Flags(SyscallFlagSet::new(flags).unwrap()),
         )(input)
+    }
+
+    fn parse_flag_separator(input: &str) -> IResult<&str, &str> {
+        alt((tag(" or "), tag("|")))(input)
     }
 
     fn parse_unquoted_flag(input: &str) -> IResult<&str, SyscallArg<'_>> {

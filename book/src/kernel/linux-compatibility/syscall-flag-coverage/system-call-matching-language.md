@@ -88,6 +88,12 @@ open(path, flags = O_PATH | O_CLOEXEC);
 SCML rules constrain only the flagged arguments;
 other parameters (like `path` and `mode`) accept any value.
 
+A constraint can include a digit string spelled as it appears in the trace.
+A rule with `protocol = 0 | 1` matches trace arguments `0` and `1`.
+`flags = IPC_CREAT | 0600` matches `IPC_CREAT|0600` in the trace.
+A bare `0` in the trace also matches any flag constraint.
+In an inline flag union, place `<INTEGER>` after another flag part.
+
 In many system calls, the number of arguments may vary depending on the flags provided.
 To accommodate this, SCML allows you to use the `..` wildcard in the parameter list.
 This indicates that any additional arguments are accepted, regardless of their value or count.
@@ -283,6 +289,7 @@ as encountered in system calls like `recvmsg` where netlink message payloads
 follow the TLV (Type-Length-Value) format.
 Arrays can contain multiple elements of varying types:
 inline struct patterns (`{ ... }`), nested arrays (`[ ... ]`),
+inline flag patterns such as `[1 | 2]`,
 or references to named rules (`<identifier>`).
 This flexibility allows SCML to represent hierarchical data structures
 as they appear in strace output.
@@ -343,10 +350,12 @@ Non‑terminals are in angle brackets, terminals in quotes.
 
 <flag-pattern>   ::= <flag-part> { '|' <flag-part> }
 <flag-part>      ::= <identifier>
+                   | <digit-string>
                    | '<' <identifier> '>'
 
 <array-pattern>  ::= '[' <array-element> { ',' <array-element> } ']'
 <array-element>  ::= '<' <identifier> '>'
+                   | <flag-pattern>
                    | <struct-pattern>
                    | <array-pattern>
 
@@ -361,6 +370,7 @@ Non‑terminals are in angle brackets, terminals in quotes.
 <bitflags-rule>  ::= <identifier> '=' <flag-pattern>
 
 <identifier>     ::= letter { letter | digit | '_' }
+<digit-string>   ::= digit { digit }
 
 comment          ::= '//' { any-char }
 ```

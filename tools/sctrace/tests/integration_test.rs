@@ -3,6 +3,42 @@
 use sctrace::{CliReporterBuilder, Patterns, SctraceBuilder, StraceLogStream};
 
 #[test]
+fn test_numeric_literals_in_flag_constraints() {
+    let scml_content = r#"
+        unix_protocols = 0 | 1;
+        socket(domain = AF_UNIX, type = SOCK_STREAM, protocol = <unix_protocols>);
+        socketpair(domain = AF_UNIX, type = SOCK_STREAM, protocol = 1, pair);
+        semget(key, nsems, flags = IPC_CREAT | 0600);
+    "#;
+    let log_lines = [
+        "socket(AF_UNIX, SOCK_STREAM, 0) = 3",
+        "socket(AF_UNIX, SOCK_STREAM, 1) = 4",
+        "socketpair(AF_UNIX, SOCK_STREAM, 0, [5, 6]) = 0",
+        "socketpair(AF_UNIX, SOCK_STREAM, 1, [7, 8]) = 0",
+        "socket(AF_UNIX, SOCK_STREAM, 6) = -1 EPROTONOSUPPORT (Protocol not supported)",
+        "socketpair(AF_UNIX, SOCK_STREAM, 6, 0x7fff) = -1 EPROTONOSUPPORT (Protocol not supported)",
+        "semget(IPC_PRIVATE, 1, IPC_CREAT|0600) = 0",
+        "semget(IPC_PRIVATE, 1, 0600|IPC_CREAT) = 1",
+        "semget(IPC_PRIVATE, 1, IPC_CREAT|0666) = 2",
+    ];
+
+    let result = SctraceBuilder::new()
+        .patterns(Patterns::from_scml(scml_content).unwrap())
+        .strace(StraceLogStream::from_string(&log_lines.join("\n")).unwrap())
+        .reporter(CliReporterBuilder::new().quiet().collect().build())
+        .build()
+        .run()
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        result,
+        [log_lines[4], log_lines[5], log_lines[8]]
+            .map(|line| format!("Unsupported syscall: {line}"))
+    );
+}
+
+#[test]
 fn test_open_syscall() {
     let scml_content = r#"
         access_mode =
