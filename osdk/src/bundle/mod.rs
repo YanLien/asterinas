@@ -72,27 +72,14 @@ pub(crate) enum QemuExit {
 }
 
 pub(crate) fn classify_qemu_exit_status(exit_status: ExitStatus) -> QemuExit {
-    if exit_status.success() {
-        return QemuExit::Success;
-    }
+    // QEMU's `isa-debug-exit` device encodes the guest's `ostd::QemuExitCode` as `(code << 1) | 1`.
+    // See <https://github.com/qemu/qemu/blob/v10.2.0/hw/misc/debugexit.c#L31-L35>.
+    const GUEST_SUCCESS: i32 = (0x10 << 1) | 1;
+    const GUEST_FAILED: i32 = (0x20 << 1) | 1;
 
-    let Some(qemu_exit_code) = exit_status.code() else {
-        return QemuExit::Unknown;
-    };
-
-    // For x86 QEMU with `isa-debug-exit`, the guest exit code is encoded as
-    // `(code << 1) | 1`. Do not decode QEMU's own failure exit code `1`.
-    if qemu_exit_code == 1 {
-        return QemuExit::Unknown;
-    }
-
-    let kernel_exit_code = qemu_exit_code >> 1;
-    match kernel_exit_code {
-        // Corresponds to `ostd::QemuExitCode::Success`.
-        0x10 => QemuExit::Success,
-        // Corresponds to `ostd::QemuExitCode::Failed`.
-        0x20 => QemuExit::Failed,
-        // Unknown exit code, e.g., a triple fault.
+    match exit_status.code() {
+        Some(0 | GUEST_SUCCESS) => QemuExit::Success,
+        Some(GUEST_FAILED) => QemuExit::Failed,
         _ => QemuExit::Unknown,
     }
 }
@@ -552,4 +539,31 @@ fn connect_to_qemu_monitor(
         socket_path.display()
     );
     Err(Errno::ExecuteCommand)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+
+    use super::{ExitStatus, QemuExit, classify_qemu_exit_status};
+
+    #[test]
+    fn classify_qemu_exit_codes() {
+        for (code, expected) in [
+            (0, QemuExit::Success),
+            (1, QemuExit::Unknown),
+            (32, QemuExit::Unknown),
+            (33, QemuExit::Success),
+            (64, QemuExit::Unknown),
+            (65, QemuExit::Failed),
+        ] {
+            // The Unix wait status stores a normal exit code in the second byte.
+            let status = ExitStatus::from_raw(code << 8);
+            assert_eq!(
+                classify_qemu_exit_status(status),
+                expected,
+                "exit code {code}"
+            );
+        }
+    }
 }
